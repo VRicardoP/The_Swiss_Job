@@ -13,6 +13,7 @@ from jobhunt_core.harvest.provider import (
     BaseProvider,
     ProviderConfigError,
     ProviderResponseError,
+    blocking_status,
 )
 from jobhunt_core.harvest.providers.jobicy_metadata import normalize_location
 from jobhunt_core.harvest.providers.rss_text import strip_html_tags
@@ -224,7 +225,8 @@ class SwissDevJobsProvider(BaseProvider):
             for key, value in cached_descriptions.items()
             if key in active_ids
         }
-        attempts = fetched = 0
+        attempts = fetched = failed = 0
+        error = blocked_with = None
         for raw in retained:
             job_id = _identity(raw)
             if job_id in descriptions or attempts >= MAX_DETAIL_FETCHES:
@@ -233,8 +235,14 @@ class SwissDevJobsProvider(BaseProvider):
             await asyncio.sleep(DETAIL_PAUSE_SECONDS)
             try:
                 description = await _fetch_description(http, _public_url(raw))
-            except (httpx.HTTPError, ProviderResponseError):
+            except (httpx.HTTPError, ProviderResponseError) as exc:
                 logger.warning("%s: detail fetch failed for %r", SOURCE_NAME, job_id)
+                failed += 1
+                # A-06: un bloqueo en el detalle es un bloqueo de la fuente. Se
+                # para (seguir pidiendo es lo que provoca el bloqueo) y se informa.
+                if status := blocking_status(exc):
+                    error, blocked_with = "detail_blocked", status
+                    break
                 continue
             if description:
                 descriptions[job_id] = description
@@ -265,6 +273,7 @@ class SwissDevJobsProvider(BaseProvider):
                 "details_cached": len(descriptions),
                 "detail_attempts": attempts,
                 "details_fetched": fetched,
+                "details_failed": failed,
                 "descriptions": descriptions,
             },
             pages_fetched=1,
@@ -273,7 +282,9 @@ class SwissDevJobsProvider(BaseProvider):
             # permanente dejaba el scope «parcial para siempre» — lo que además
             # impedía que el kill-switch reseteara su contador de bloqueos. El
             # recuento viaja en el cursor y `health` vigila la PROPORCIÓN.
-            complete=True,
+            complete=error is None,
+            error=error,
+            blocked_with=blocked_with,
             # `jobsLight` es el feed ENTERO en una sola respuesta (D7).
-            exhaustive=True,
+            exhaustive=error is None,
         )
