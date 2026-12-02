@@ -94,6 +94,18 @@ else
   done
 fi
 
+# La copia diaria (scripts/nas_backup_daily.sh) deja este marcador al acabar
+# bien. Una copia que deja de correr no da ningún otro síntoma hasta que hace
+# falta restaurar. Sólo se vigila donde la copia está instalada.
+COPIA="${BACKUP_OPS:-/share/CACHEDEV1_DATA/homes/Ricardo/jobhunt-backups/e13-erasure}"
+if [ -d "$COPIA" ]; then
+  marca=$(stat -c %Y "$COPIA/last-backup-success" 2>/dev/null || echo 0)
+  if [ $((ahora - marca)) -gt 93600 ]; then  # 26 h: una copia diaria con margen
+    problemas="$problemas
+  - copia diaria: sin éxito en las últimas 26 h ($COPIA/last-backup-success)"
+  fi
+fi
+
 previo_estado=$(sed -n '1p' "$ESTADO" 2>/dev/null || echo ok)
 previo_ts=$(sed -n '2p' "$ESTADO" 2>/dev/null || echo 0)
 
