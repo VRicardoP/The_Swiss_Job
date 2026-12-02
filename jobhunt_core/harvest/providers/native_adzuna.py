@@ -15,6 +15,7 @@ from jobhunt_core.harvest.provider import (
     BaseProvider,
     ProviderConfigError,
     ProviderResponseError,
+    blocking_status,
 )
 from jobhunt_core.harvest.providers.jobicy_metadata import (
     extract_tech_skills,
@@ -161,12 +162,19 @@ async def _body(http, url: str, params: dict) -> dict:
             follow_redirects=False,
             headers={"User-Agent": "SwissJobHunter/1.0", "Accept": "application/json"},
         ) as response:
+            # A-07: el estatus viaja ENCADENADO; sin él, `blocking_status` no ve
+            # el 403/429/503 y el kill-switch no puede apagar la fuente.
+            status = httpx.HTTPStatusError(
+                f"HTTP {response.status_code}",
+                request=response.request,
+                response=response,
+            )
             if response.status_code in RETRY_STATUSES:
-                raise _RetryablePageError(f"http_{response.status_code}")
+                raise _RetryablePageError(f"http_{response.status_code}") from status
             if response.status_code != 200:
                 raise ProviderResponseError(
                     f"{SOURCE_NAME}: HTTP {response.status_code}"
-                )
+                ) from status
             chunks, size = [], 0
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
@@ -213,7 +221,7 @@ async def _page(http, country: str, page: int) -> list:
             if attempt == MAX_RETRIES:
                 raise ProviderResponseError(
                     f"{SOURCE_NAME}: page request failed ({exc})"
-                ) from None
+                ) from exc
             await asyncio.sleep(min(2**attempt, 300))
     raise AssertionError("unreachable")
 
@@ -236,14 +244,15 @@ class AdzunaProvider(BaseProvider):
             raise ProviderConfigError("Adzuna credentials are not configured")
 
         country = params["country"]
-        rows, pages, fetch_error = [], 0, None
+        rows, pages, fetch_error, blocked_with = [], 0, None, None
         for page in PAGES:
             try:
                 page_rows = await _page(http, country, page)
-            except ProviderResponseError:
+            except ProviderResponseError as exc:
                 if not rows:
                     raise
                 fetch_error = "page_fetch_failed"
+                blocked_with = blocking_status(exc)
                 break
             pages += 1
             country_offset = COUNTRIES.index(country) * len(PAGES) * RESULTS_PER_PAGE
@@ -274,4 +283,5 @@ class AdzunaProvider(BaseProvider):
             pages_fetched=pages,
             complete=error is None,
             error=error,
+            blocked_with=blocked_with,
         )

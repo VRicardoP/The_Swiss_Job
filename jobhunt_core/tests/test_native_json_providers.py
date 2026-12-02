@@ -278,6 +278,7 @@ def test_himalayas_later_page_failure_is_partial(monkeypatch):
     assert len(requests) == 2 and len(result.listings) == 1
     assert result.pages_fetched == 1
     assert not result.complete and result.error == "page_fetch_failed"
+    assert result.blocked_with == 503  # A-07: el kill-switch lo ve
 
 
 def test_swisstechjobs_wordpress_contract_and_terminal_page(monkeypatch):
@@ -345,6 +346,7 @@ def test_swisstechjobs_rejects_unrelated_400_as_failure(monkeypatch):
     )
     assert len(requests) == 2 and len(result.listings) == 1
     assert not result.complete and result.error == "page_fetch_failed"
+    assert result.blocked_with is None  # un 400 no es un bloqueo
 
 
 def test_ictjobs_five_page_contract_preserves_acf_and_taxonomies(monkeypatch):

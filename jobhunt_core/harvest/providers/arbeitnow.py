@@ -62,6 +62,7 @@ from jobhunt_core.harvest.provider import (
     BaseProvider,
     ProviderConfigError,
     ProviderResponseError,
+    blocking_status,
 )
 from jobhunt_core.harvest.types import FetchResult, RawListing
 
@@ -250,6 +251,7 @@ class ArbeitnowProvider(BaseProvider):
             pages_fetched=pages,
             complete=complete,
             error=sweep.error,
+            blocked_with=sweep.blocked_with,
             # Completo aquí SÓLO es agotar `links.next` del feed entero (D7).
             exhaustive=complete,
         )
@@ -265,6 +267,8 @@ class _Sweep:
     exhausted: bool  # el feed se agotó (fin legítimo), no el tope de páginas
     error: str | None  # sobre inválido a mitad de barrido (lo previo se conserva)
     timed_out: bool  # se rindió por PRESUPUESTO de tiempo, no por tope ni por fallo
+    # 403/429/503 detrás del corte: el kill-switch lo cuenta
+    blocked_with: int | None = None
 
 
 async def _sweep_feed(
@@ -308,6 +312,7 @@ async def _sweep_feed(
     exhausted = False
     timed_out = False
     error: str | None = None
+    blocked_with: int | None = None
     usables = 0
     vio_items = False
     vence = time.monotonic() + budget
@@ -338,6 +343,7 @@ async def _sweep_feed(
         if page == 1:
             raise
         error = _describe_failure(exc, page)
+        blocked_with = blocking_status(exc)
     if error is None and vio_items and not usables:
         # Ni un item reconocible en TODO el barrido: la API cambió de forma. No hay nada
         # que preservar (sin utilizables no hay emitidos), así que sube tal cual —el
@@ -347,7 +353,9 @@ async def _sweep_feed(
             f"{pages} páginas con items y 0 utilizables en TODO el barrido — la forma "
             "del item dejó de cumplir el contrato (¿campos renombrados?)"
         )
-    return _Sweep(tuple(collected), pages, top_seen, exhausted, error, timed_out)
+    return _Sweep(
+        tuple(collected), pages, top_seen, exhausted, error, timed_out, blocked_with
+    )
 
 
 async def _get_page(http: httpx.AsyncClient, page: int, pause: float):

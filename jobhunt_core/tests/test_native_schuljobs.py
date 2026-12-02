@@ -340,3 +340,25 @@ def test_a_dead_detail_page_does_not_end_the_run(monkeypatch):
     )
 
     assert result.complete and len(result.listings) == 1
+    assert result.blocked_with is None
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_a_blocked_detail_reaches_the_killswitch(status, monkeypatch):
+    """A-06: el bloqueo de un detalle se registraba en el log y nada más."""
+    result, _requests = fetch(
+        initial=listing(card()), detail_status=status, monkeypatch=monkeypatch
+    )
+
+    assert len(result.listings) == 1  # la ficha del listado sigue sirviendo
+    assert result.blocked_with == status and result.error == "detail_blocked"
+    assert not result.complete
+
+
+def test_a_blocked_scroll_page_reaches_the_killswitch(monkeypatch):
+    """A-07: el corte del scroll por 429 no viajaba en `blocked_with`."""
+    result, _requests = fetch(
+        initial=listing(card()), scrolls={2: 429}, monkeypatch=monkeypatch
+    )
+
+    assert result.blocked_with == 429 and result.error == "scroll_failed"

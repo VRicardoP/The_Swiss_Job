@@ -27,6 +27,7 @@ from jobhunt_core.harvest.provider import (
     BaseProvider,
     ProviderConfigError,
     ProviderResponseError,
+    blocking_status,
 )
 from jobhunt_core.harvest.providers.jobicy_metadata import (
     extract_tech_skills,
@@ -591,16 +592,17 @@ class NativeJSONProvider(BaseProvider):
             if self.name == "ictjobs"
             else (_query_for(self.name, params),)
         )
-        rows, pages, fetch_error = [], 0, None
+        rows, pages, fetch_error, blocked_with = [], 0, None, None
         for index, query in enumerate(queries):
             try:
                 body = await _fetch_body(self.name, http, query)
                 page_rows = _rows_of(self.name, body)
-            except Exception:
+            except Exception as exc:
                 if not rows:
                     raise
                 logger.warning("%s: page %d fetch failed", self.name, index + 1)
                 fetch_error = "page_fetch_failed"
+                blocked_with = blocking_status(exc)
                 break
             pages += 1
             rows.extend(page_rows)
@@ -639,4 +641,5 @@ class NativeJSONProvider(BaseProvider):
             # recuento viaja en el cursor y `health` vigila la PROPORCIÓN.
             complete=fetch_error is None,
             error=fetch_error,
+            blocked_with=blocked_with,
         )

@@ -133,11 +133,11 @@ def test_cold_cursor_fetches_at_most_twenty_details(monkeypatch):
 def test_detail_failures_are_retriable_without_failing_the_light_sweep(monkeypatch):
     result, _requests = fetch(
         [row(), row(2)],
-        details={"job-1": 503, "job-2": "<html>no job payload</html>"},
+        details={"job-1": 404, "job-2": "<html>no job payload</html>"},
         monkeypatch=monkeypatch,
     )
 
-    assert result.complete and result.error is None
+    assert result.complete and result.error is None and result.blocked_with is None
     assert result.next_cursor["detail_attempts"] == 2
     assert result.next_cursor["details_fetched"] == 0
     assert result.next_cursor["descriptions"] == {}
@@ -213,3 +213,15 @@ def test_description_parser_strips_html_and_caps_legacy_length():
     value = _description(detail("<p>" + "x" * 600 + "</p>"))
     assert value == "x" * 500
     assert _description("<html>no marker</html>") == ""
+
+
+def test_a_blocked_detail_stops_the_details_and_reaches_the_killswitch(monkeypatch):
+    """A-06: un 429 en el detalle se tragaba y el kill-switch nunca lo veía."""
+    result, requests = fetch(
+        [row(), row(2)], details={"job-1": 429}, monkeypatch=monkeypatch
+    )
+
+    assert len(result.listings) == 2  # lo ya cosechado se conserva
+    assert result.blocked_with == 429 and result.error == "detail_blocked"
+    assert not result.complete and not result.exhaustive
+    assert len(requests) == 2  # no sigue pidiendo detalles tras el bloqueo
