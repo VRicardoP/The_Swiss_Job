@@ -158,6 +158,7 @@ def test_second_page_failure_is_partial_and_first_page_survives(monkeypatch):
     assert len(requests) == 5 and len(result.listings) == 1
     assert result.pages_fetched == 1
     assert not result.complete and result.error == "page_fetch_failed"
+    assert result.blocked_with == 503  # A-07: el kill-switch lo ve
 
 
 def test_terminal_error_is_sanitized_and_does_not_expose_credentials(monkeypatch):
@@ -229,3 +230,29 @@ def test_provider_is_registered(monkeypatch):
     from jobhunt_core.harvest.providers import get_provider
 
     assert get_provider("adzuna").name == "adzuna"
+
+
+def test_a_late_non_blocking_failure_is_not_a_block(monkeypatch):
+    result, _requests = fetch(
+        [{"results": [row()]}, {"error": "bad"}],
+        monkeypatch,
+        statuses=[200, 400],
+    )
+
+    assert result.error == "page_fetch_failed" and result.blocked_with is None
+
+
+def test_the_chained_status_does_not_expose_credentials(monkeypatch):
+    """El estatus viaja encadenado para el kill-switch; el texto de la cadena
+    no debe llevar la URL con las credenciales."""
+    import traceback
+
+    from jobhunt_core.harvest.provider import ProviderResponseError
+
+    with pytest.raises(ProviderResponseError) as caught:
+        fetch([{"error": "busy"}] * 4, monkeypatch, statuses=[429] * 4)
+    text = "".join(traceback.format_exception(caught.value))
+    assert "client-id" not in text and "client-secret" not in text
+    from jobhunt_core.harvest.provider import blocking_status
+
+    assert blocking_status(caught.value) == 429
