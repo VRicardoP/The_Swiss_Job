@@ -16,8 +16,8 @@ RUN useradd --create-home --shell /bin/bash app
 WORKDIR /app
 
 # Cache de pip layer: requirements antes que el código
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 
 # Copia del código + entrypoint ejecutable
 COPY . .
