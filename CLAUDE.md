@@ -185,11 +185,15 @@ core corren **la misma imagen a la que resuelve el compose**; (2) `/v1/ready`
 responde `ready` —la cabeza de alembic de la base casa con la que espera el
 código—; y (3) la release es nombrable y el código inmutable.
 
-**Tocar `jobhunt_core/requirements.txt` rehace la capa de `pip`** y trae la
-última versión de todo lo que no esté fijado. El 2026-11-26 entró así
-`kombu 5.7.0` y los tres workers murieron al arrancar; el CI no lo ve porque
-ningún test arranca un worker. Antes de desplegar, compara `pip list` de la imagen
-nueva y la anterior; después, busca `CRITICAL` en los logs de los tres workers.
+**Todas las dependencias, también las transitivas, están fijadas en
+`constraints.txt`** (`jobhunt_core/` y `backend/`, desde el 2026-12-02), que usan
+las imágenes de producción y el CI con `-c`. Antes solo se fijaba lo directo y un
+rebuild traía la última de lo demás: el 2026-11-26 entró así `kombu 5.7.0` y los
+tres workers murieron al arrancar, y el 2026-12-02 habrían cambiado 24 paquetes del
+BFF. Para subir una versión, edita su línea en `constraints.txt`; al añadir un
+paquete a `requirements.txt`, regenera el fichero desde la imagen nueva (cabecera
+del fichero). Tras desplegar el núcleo, busca igualmente `CRITICAL` en los logs de
+los tres workers.
 
 **Construye siempre con el SHA**, o la identidad no significa nada:
 

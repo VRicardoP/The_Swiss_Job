@@ -7,8 +7,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /app
 
-COPY jobhunt_core/requirements.txt /app/jobhunt_core/requirements.txt
-RUN pip install --no-cache-dir -r /app/jobhunt_core/requirements.txt
+COPY jobhunt_core/requirements.txt jobhunt_core/constraints.txt /app/jobhunt_core/
+RUN pip install --no-cache-dir -r /app/jobhunt_core/requirements.txt -c /app/jobhunt_core/constraints.txt
 
 # Usuario sin privilegios (revisión externa A-01 #7): nada corre como root.
 RUN addgroup --system core && adduser --system --ingroup core core
