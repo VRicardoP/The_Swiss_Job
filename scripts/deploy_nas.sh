@@ -142,7 +142,12 @@ if [[ "$MODO" != "--config-only" ]]; then
   fi
 fi
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"
+# A-63: un fallo tras promover el compose deja la vuelta atrás a la vista. EXIT y
+# no ERR: los `ABORTA ... exit 1` no disparan ERR.
+trap 'rc=$?; rm -rf "$TMP"; if (( rc )) && [[ -n "${PROMOVIDO:-}" ]]; then
+  echo "FALLÓ tras promover el compose. Vuelta atrás: ssh nas 'cp $E/$COMPOSE.before-$SERVICIO-$SHA $E/$COMPOSE' && recrear ${SERVICIOS[*]}" >&2
+fi' EXIT
 if [[ "$MODO" != "--config-only" ]]; then
   echo "== empaquetando"
   docker save "$IMAGEN" | gzip -1 > "$TMP/imagen.tar.gz"
@@ -237,11 +242,11 @@ PYEOF
 CANDIDATO="$E/$COMPOSE.next-$SERVICIO-$SHA"
 scp -q "$TMP/compose.yml" "nas:$CANDIDATO"
 ssh nas "$C -p $PROYECTO -f $CANDIDATO config --quiet"
-ssh nas "mv $CANDIDATO $E/$COMPOSE"
-ssh nas "grep -n '$PATRON' $E/$COMPOSE"
-
 if [[ "$SERVICIO" == core ]]; then
-  echo "== migraciones del núcleo ANTES de recrear (trampa 5)"
+  echo "== migraciones del núcleo ANTES de promover el compose y recrear (trampa 5)"
+  # A-63: si la migración falla, el compose vivo sigue intacto y apunta a la
+  # imagen que corre. Los contenedores vivos no notan la diferencia: también
+  # antes se migraba con ellos corriendo.
   # El runtime R5 usa una base aislada. Se toma su URL exacta del contenedor
   # vivo y se ajusta sólo el nombre de base del DSN admin en ficheros efímeros;
   # así no se imprimen credenciales ni se migra por error la base genérica.
@@ -268,6 +273,10 @@ $D run --rm --network "container:$API" \
   "$IMAGEN" python -m jobhunt_core.migrate
 REMOTE_CORE_MIGRATE
 fi
+
+ssh nas "mv $CANDIDATO $E/$COMPOSE"
+PROMOVIDO=1
+ssh nas "grep -n '$PATRON' $E/$COMPOSE"
 
 ENV_PORTAL_BACKUP=""
 if [[ "$SERVICIO" == bff || "$SERVICIO" == worker ]]; then
@@ -332,6 +341,20 @@ if [[ "$SERVICIO" == core ]]; then
   for contenedor in swissjob-core-api-r5 swissjob-core-worker-r5 swissjob-core-harvest-worker-r5 swissjob-core-ops-worker-r5; do
     ejecutada="$(ssh nas "$D inspect $contenedor --format '{{.Config.Image}}'")"
     [[ "$ejecutada" == "$IMAGEN" ]] || { echo "ABORTA: $contenedor corre $ejecutada" >&2; exit 1; }
+  done
+  # I-G7: /v1/ready sólo mira la API. Un worker puede morir al arrancar (kombu,
+  # 2026-11-26) con la API sana; se exige `ready.` sin ningún CRITICAL.
+  for contenedor in swissjob-core-worker-r5 swissjob-core-harvest-worker-r5 swissjob-core-ops-worker-r5; do
+    registro=""
+    for _ in $(seq 1 30); do
+      registro="$(ssh nas "$D logs $contenedor 2>&1" || true)"
+      [[ "$registro" == *CRITICAL* || "$registro" == *" ready."* ]] && break
+      sleep 10
+    done
+    [[ "$registro" != *CRITICAL* && "$registro" == *" ready."* ]] || {
+      echo "ABORTA: $contenedor no arrancó limpio (I-G7): $(grep -m1 CRITICAL <<<"$registro" || echo 'sin ready.')" >&2
+      exit 1
+    }
   done
 fi
 if [[ -n "$ENV_PORTAL_BACKUP" ]]; then
