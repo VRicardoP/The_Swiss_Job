@@ -851,3 +851,14 @@ def test_the_sweep_gives_up_when_it_spends_its_time_budget(monkeypatch):
     assert r.listings  # y lo cosechado se emite
     # El objetivo adaptativo NO crece: duplicarlo solo alargaría lo que ya no cabe.
     assert "page_target" not in r.next_cursor
+
+
+def test_a_late_block_reaches_the_killswitch():
+    """A-07: un 429 en la página 2 cortaba el barrido sin `blocked_with`."""
+    result, _ = _fetch(
+        handler=_feed_con_fallo_en(2, lambda: httpx.Response(429, text="slow down"))
+    )
+    assert _ids(result) == ["a", "b"] and result.blocked_with == 429
+
+    result, _ = _fetch(handler=_feed_con_fallo_en(2, lambda: httpx.Response(500)))
+    assert result.error and result.blocked_with is None  # un 500 no es un bloqueo

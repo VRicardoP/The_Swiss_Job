@@ -36,6 +36,7 @@ from jobhunt_core.harvest.provider import (
     BaseProvider,
     ProviderConfigError,
     ProviderResponseError,
+    blocking_status,
 )
 from jobhunt_core.harvest.providers.browser_headers import (
     BROWSER_HEADERS,
@@ -362,7 +363,7 @@ class SchulJobsProvider(BaseProvider):
         budget = page_budget(params, MAX_PAGES) or MAX_PAGES
         by_identity: dict[str, dict] = {}
         pages = invalid = 0
-        error = None
+        error = blocked_with = None
         loop = asyncio.get_running_loop()
         started = loop.time()
 
@@ -386,7 +387,8 @@ class SchulJobsProvider(BaseProvider):
             url = SCROLL_URL.format(searchhash=searchhash, page=next_page)
             try:
                 body = await _read(http, url, MAX_RESPONSE_BYTES, ajax=True)
-            except Exception:
+            except Exception as exc:
+                blocked_with = blocking_status(exc)
                 # A failure mid-scroll is reported: learning only the first
                 # page would leave the scroll pages unfetched forever.
                 logger.warning("%s: scroll page %d failed", SOURCE_NAME, next_page)
@@ -410,7 +412,7 @@ class SchulJobsProvider(BaseProvider):
             if len(page_rows) < SCROLL_PAGE_SIZE or not fresh:
                 break
 
-        details = 0
+        details = details_failed = 0
         for identity, row in by_identity.items():
             if details >= MAX_DETAIL_FETCHES:
                 error = error or "detail_budget"
@@ -432,6 +434,12 @@ class SchulJobsProvider(BaseProvider):
                     identity,
                     type(exc).__name__,
                 )
+                details_failed += 1
+                # A-06: un bloqueo en el detalle es un bloqueo de la fuente. Se
+                # para (seguir pidiendo es lo que provoca el bloqueo) y se informa.
+                if status := blocking_status(exc):
+                    blocked_with, error = status, error or "detail_blocked"
+                    break
 
         if invalid:
             logger.warning("%s: %d links that are not offers", SOURCE_NAME, invalid)
@@ -445,6 +453,7 @@ class SchulJobsProvider(BaseProvider):
                 "pages": pages,
                 "offers": len(by_identity),
                 "details_fetched": details,
+                "details_failed": details_failed,
                 "with_json_ld": sum(
                     1 for row in by_identity.values() if row.get("date_posted")
                 ),
@@ -452,6 +461,7 @@ class SchulJobsProvider(BaseProvider):
             pages_fetched=pages,
             complete=error is None,
             error=error,
+            blocked_with=blocked_with if error else None,
         )
 
 
