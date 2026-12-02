@@ -169,3 +169,14 @@ def test_el_deploy_publica_api_y_worker_en_una_sola_maniobra():
     assert "SERVICIOS=(backend worker)" in script
     assert 'IMAGEN="swissjob-backend:point5-$SHA"' in script
     assert 'IMAGEN="swissjob-worker:' not in script
+
+
+def test_el_deploy_del_nucleo_migra_antes_de_promover_el_compose():
+    """A-63: con la migración después del `mv`, un fallo dejaba el compose vivo
+    apuntando a una imagen cuyo esquema no existe."""
+    script = (_REPO / "scripts/deploy_nas.sh").read_text(encoding="utf-8")
+    migra = script.index("python -m jobhunt_core.migrate")
+    promueve = script.index('ssh nas "mv $CANDIDATO $E/$COMPOSE"')
+    recrea = script.index("up -d --no-deps")
+    assert migra < promueve < recrea
+    assert "PROMOVIDO=1" in script and "I-G7" in script
