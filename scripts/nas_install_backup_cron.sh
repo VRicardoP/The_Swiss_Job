@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 test "$(id -u)" = 0 || { echo 'Authenticated NAS administrator required'; exit 1; }
-R=/share/CACHEDEV1_DATA/Public/unification-e10.XXkEjw88/e13-erasure
+R=/share/CACHEDEV1_DATA/homes/Ricardo/jobhunt-backups/e13-erasure
 test -f "$R/retention.json"
 test -x /usr/bin/sudo
 test -x /sbin/log_tool
