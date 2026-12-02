@@ -34,7 +34,7 @@ esac
     text = (
         SCRIPT.read_text()
         .replace("/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker", str(fake))
-        .replace("/share/CACHEDEV1_DATA/Public/unification-e10.XXkEjw88", str(root))
+        .replace("/share/CACHEDEV1_DATA/homes/Ricardo/jobhunt-backups", str(root))
     )
     # UID assertion is QNAP-specific, not a requirement on the test runner.
     text = text.replace('test "$(id -u)" = 1000', f'test "$(id -u)" = {os.getuid()}')

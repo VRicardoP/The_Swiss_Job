@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 D=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
-R=/share/CACHEDEV1_DATA/Public/unification-e10.XXkEjw88
+R=/share/CACHEDEV1_DATA/homes/Ricardo/jobhunt-backups
 OPS="$R/e13-erasure"
 RETENTION_IMAGE="$("$D" inspect swissjob-core-api-r5 --format '{{.Config.Image}}')"
 [[ "$RETENTION_IMAGE" =~ ^swissjob-core:point5-[a-f0-9]+$ ]]
