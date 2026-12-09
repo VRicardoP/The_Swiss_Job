@@ -146,7 +146,7 @@ TMP="$(mktemp -d)"
 # A-63: un fallo tras promover el compose deja la vuelta atrás a la vista. EXIT y
 # no ERR: los `ABORTA ... exit 1` no disparan ERR.
 trap 'rc=$?; rm -rf "$TMP"; if (( rc )) && [[ -n "${PROMOVIDO:-}" ]]; then
-  echo "FALLÓ tras promover el compose. Vuelta atrás: ssh nas 'cp $E/$COMPOSE.before-$SERVICIO-$SHA $E/$COMPOSE' && recrear ${SERVICIOS[*]}" >&2
+  echo "FALLÓ tras promover el compose. Vuelta atrás: ssh nas \"cp $E/$COMPOSE.before-$SERVICIO-$SHA $E/$COMPOSE\" && recrear ${SERVICIOS[*]}" >&2
 fi' EXIT
 if [[ "$MODO" != "--config-only" ]]; then
   echo "== empaquetando"
