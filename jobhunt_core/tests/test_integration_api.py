@@ -688,9 +688,20 @@ def test_router_404_and_405_wear_contract_envelope(db):
     assert set(r.json()) == {"code", "message", "details"}
 
 
-def test_openapi_schema_exposed(db):
+def test_openapi_requires_consumer_credential(db):
+    """A-50: el contrato no se publica sin credencial, y Swagger UI no existe."""
     factory, created = db
     r = _api(factory, "/v1/openapi.json")
+    assert (r.status_code, r.json()["code"]) == (401, "unauthorized")
+    r = _api(factory, "/v1/openapi.json", token="no-es-un-token")
+    assert r.status_code == 401
+    assert _api(factory, "/v1/docs").status_code == 404
+
+
+def test_openapi_schema_exposed(db):
+    factory, created = db
+    _cid, _kid, token = _issue(factory, created, "tenant-openapi", ALL_SCOPES)
+    r = _api(factory, "/v1/openapi.json", token=token)
     assert r.status_code == 200
     paths = r.json()["paths"]
     spec = r.json()
