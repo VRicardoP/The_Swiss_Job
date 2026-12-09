@@ -781,6 +781,9 @@ def test_scope_heartbeat_beats_while_the_block_runs(db, monkeypatch):
         async with runs.scope_heartbeat(factory, run_id, scope_a, tok):
             await asyncio.sleep(0.25)  # "fetch" largo
         # La lectura va TRAS salir del bloque: leerla dentro compite con el propio latido.
+        # Y tras un respiro: cancelar el latido no retira un UPDATE que el servidor ya estaba
+        # confirmando, que podía aterrizar después de esta lectura (falso rojo en CI, 09-12).
+        await asyncio.sleep(0.1)
         renewed = await read_beat()
         assert renewed > stale  # latió DURANTE el bloque
         await asyncio.sleep(0.15)
