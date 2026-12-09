@@ -51,9 +51,10 @@
   (hoy sólo la purga de refresh caducados), `tasks.watchlist_tasks`,
   `tasks.alert_tasks`, `tasks.profile_tasks` y `tasks.language_tasks` (más
   `tasks.example_task`, un `ping` sin llamador que DT-148 B3 propone retirar).
-  APScheduler despacha CINCO citas: purga de refresh 03:45, idioma de títulos
-  cada 5 min, salud de watchlist cada 6 h, digest de watchlist 18:00 y alerta
-  de profesor cada 6 h (que lee el CATÁLOGO DEL CORE, no `jobs`)
+  APScheduler despacha CUATRO citas: purga de refresh 03:45, idioma de títulos
+  cada 5 min, salud de watchlist cada 6 h y alerta de profesor cada 6 h (que
+  lee el CATÁLOGO DEL CORE, no `jobs`). El digest de watchlist se retiró
+  (A-10, 2026-12-09): leía `match_results`, sin escritor
 - **`jobs` es un ARCHIVO de sólo lectura.** Última alta en producción:
   11-10-2026; no tiene ningún escritor desde el corte de la cosecha. La siguen
   LEYENDO `routers/documents.py` y `tasks/watchlist_tasks.py`, y por eso no se

@@ -160,14 +160,6 @@ def setup_schedules() -> None:
         replace_existing=True,
     )
 
-    # Digest diario de la watchlist: 18:00 CET (score 40-69)
-    scheduler.add_job(
-        _dispatch_watchlist_digest,
-        CronTrigger(hour=18, timezone="Europe/Zurich"),
-        id="watchlist_digest",
-        replace_existing=True,
-    )
-
     # Alerta de ofertas de profesor de primaria (Suiza) → email: cada N horas
     scheduler.add_job(
         _dispatch_teacher_alert,
@@ -194,11 +186,6 @@ def _dispatch_resolve_languages() -> None:
 def _dispatch_watchlist_health() -> None:
     celery_app.send_task("tasks.watchlist.check_health")
     logger.debug("Dispatched tasks.watchlist.check_health")
-
-
-def _dispatch_watchlist_digest() -> None:
-    celery_app.send_task("tasks.watchlist.send_digest")
-    logger.debug("Dispatched tasks.watchlist.send_digest")
 
 
 def _dispatch_teacher_alert() -> None:
