@@ -196,8 +196,9 @@ def test_the_detail_ceiling_bounds_the_pass_and_is_reported(monkeypatch):
     assert len(result.listings) == 3
     assert len([url for url in requests if "/jobs/id" in url]) == 2
     assert result.next_cursor["details_fetched"] == 2
-    # A truncated pass is never reported as a finished sweep.
-    assert result.error == "detail_budget" and not result.complete
+    # A truncated pass is never reported as a finished sweep — nor, since
+    # A-04, as a failure of the source.
+    assert not result.complete and result.error is None
 
 
 def test_the_declared_page_budget_is_the_ceiling(monkeypatch):

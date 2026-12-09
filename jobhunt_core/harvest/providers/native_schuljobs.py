@@ -364,6 +364,8 @@ class SchulJobsProvider(BaseProvider):
         by_identity: dict[str, dict] = {}
         pages = invalid = 0
         error = blocked_with = None
+        # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente.
+        cut_short = None
         loop = asyncio.get_running_loop()
         started = loop.time()
 
@@ -381,7 +383,7 @@ class SchulJobsProvider(BaseProvider):
             logger.warning("%s: no searchhash on the listing page", SOURCE_NAME)
         while searchhash and next_page and pages < budget:
             if loop.time() - started >= SWEEP_BUDGET_S:
-                error = error or "time_budget"
+                cut_short = cut_short or "time_budget"
                 break
             await _pause(PAGE_PAUSE_S)
             url = SCROLL_URL.format(searchhash=searchhash, page=next_page)
@@ -415,10 +417,10 @@ class SchulJobsProvider(BaseProvider):
         details = details_failed = 0
         for identity, row in by_identity.items():
             if details >= MAX_DETAIL_FETCHES:
-                error = error or "detail_budget"
+                cut_short = cut_short or "detail_budget"
                 break
             if loop.time() - started >= SWEEP_BUDGET_S:
-                error = error or "time_budget"
+                cut_short = cut_short or "time_budget"
                 break
             await _pause(PAGE_PAUSE_S)
             details += 1
@@ -459,7 +461,7 @@ class SchulJobsProvider(BaseProvider):
                 ),
             },
             pages_fetched=pages,
-            complete=error is None,
+            complete=error is None and cut_short is None,
             error=error,
             blocked_with=blocked_with if error else None,
         )

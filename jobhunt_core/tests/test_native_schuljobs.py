@@ -362,3 +362,14 @@ def test_a_blocked_scroll_page_reaches_the_killswitch(monkeypatch):
     )
 
     assert result.blocked_with == 429 and result.error == "scroll_failed"
+
+
+def test_a_spent_detail_budget_is_partial_not_a_failure(monkeypatch):
+    """A-04: our own budget running out is not the source failing."""
+    from jobhunt_core.harvest.providers import native_schuljobs as module
+
+    monkeypatch.setattr(module, "MAX_DETAIL_FETCHES", 0)
+    result, _requests = fetch(initial=listing(card()), monkeypatch=monkeypatch)
+
+    assert len(result.listings) == 1
+    assert result.complete is False and result.error is None

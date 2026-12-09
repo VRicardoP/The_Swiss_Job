@@ -89,7 +89,8 @@ def test_late_failure_preserves_prefix(monkeypatch):
 def test_page_cap_is_explicitly_partial(monkeypatch):
     result, calls = fetch([{"data": [raw()], "maxPages": 4}] * 3, monkeypatch)
     assert len(calls) == 3 and not result.complete
-    assert result.error == "page_budget"
+    # A-04: partial, but the source did nothing wrong — no failure, no backoff.
+    assert result.error is None
 
 
 @pytest.mark.parametrize(

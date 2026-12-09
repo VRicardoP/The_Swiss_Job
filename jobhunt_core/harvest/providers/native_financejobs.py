@@ -175,7 +175,8 @@ class FinancejobsProvider(BaseProvider):
         started = loop.time()
         for page in range(1, budget + 1):
             if loop.time() - started >= SWEEP_BUDGET_S:
-                error = "time_budget"
+                # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente:
+                # sale sin `exhausted` y sin `error` (contrato en harvest/types.py).
                 break
             try:
                 jobs = await _page(http, page)

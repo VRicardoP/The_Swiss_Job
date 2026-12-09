@@ -104,9 +104,9 @@ def test_undeclared_budget_keeps_reporting_the_safety_cap_as_partial(monkeypatch
     )
     monkeypatch.setattr("jobhunt_core.harvest.providers.native_jobgether.MAX_PAGES", 2)
     result, _ = _run(JobgetherProvider(), {}, _jobgether_page)
-    # `page_budget` is this provider's existing way of saying "there was
-    # more and we chose not to read it" — preserved, not softened.
-    assert result.complete is False and result.error == "page_budget"
+    # "There was more and we chose not to read it" is still PARTIAL, but since
+    # A-04 it is not a failure of the source: `error` is reserved for that.
+    assert result.complete is False and result.error is None
 
 
 @pytest.mark.parametrize(

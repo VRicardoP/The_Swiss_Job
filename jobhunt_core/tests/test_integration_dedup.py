@@ -1546,7 +1546,13 @@ def _scan_espiado(factory):
 
 
 def _pares_exactos(factory, created, borrar=False):
-    """Conjunto {(a, b, similitud)} de las fuentes del test; opcionalmente lo vacía."""
+    """Conjunto {(a, b, similitud)} de las fuentes del test; opcionalmente lo vacía.
+
+    El par se normaliza a (menor, mayor): la orientación que guarda cada camino
+    depende del orden en que recorre el corpus y no significa nada —el índice
+    único es sobre LEAST/GREATEST y la fusión lee el par como `frozenset`—.
+    Comparar pares orientados hacía intermitente la prueba de paridad (#88).
+    """
     cond = (
         "vacancy_a IN (SELECT i.vacancy_id FROM source_listing_incarnations i"
         " JOIN source_listings l ON l.id = i.source_listing_id"
@@ -1570,7 +1576,9 @@ def _pares_exactos(factory, created, borrar=False):
                     {"srcs": created["sources"]},
                 )
                 await s.commit()
-            return {(r.vacancy_a, r.vacancy_b, float(r.similarity)) for r in rows}
+            return {
+                (*sorted((r.vacancy_a, r.vacancy_b)), float(r.similarity)) for r in rows
+            }
 
     return asyncio.run(go())
 

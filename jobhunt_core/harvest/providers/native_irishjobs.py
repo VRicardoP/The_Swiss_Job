@@ -162,7 +162,8 @@ class IrishJobsProvider(BaseProvider):
         for site, site_id in SITES:
             for page in range(1, budget + 1):
                 if loop.time() - started >= SWEEP_BUDGET_S:
-                    error, exhausted = error or "time_budget", False
+                    # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente.
+                    exhausted = False
                     break
                 try:
                     items = await _page(http, site, site_id, page)

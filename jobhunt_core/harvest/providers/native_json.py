@@ -639,6 +639,11 @@ class NativeJSONProvider(BaseProvider):
             # permanente dejaba el scope «parcial para siempre» — lo que además
             # impedía que el kill-switch reseteara su contador de bloqueos. El
             # recuento viaja en el cursor y `health` vigila la PROPORCIÓN.
+            # A-05 (cerrado por D7, 2026-12-09): llenar las páginas del tope es
+            # agotar el presupuesto DECLARADO aquí, y eso es `complete` según el
+            # contrato de `FetchResult`; lo que no afirma es `exhaustive`, que
+            # por eso no se declara. Marcarlo parcial dejaba a himalayas e
+            # ictjobs (60/60 y 100/100 medidos) en «sin completar» para siempre.
             complete=fetch_error is None,
             error=fetch_error,
             blocked_with=blocked_with,
