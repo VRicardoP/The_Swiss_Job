@@ -11,10 +11,8 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.job import Job
-from models.match_result import MatchResult
+from services.matching.feedback import CoreFeedback
 from tests.conftest import random_email
 
 _PW = "TestPass123!"
@@ -32,38 +30,22 @@ async def _auth(client: AsyncClient) -> tuple[dict, uuid.UUID]:
     return headers, uuid.UUID(me.json()["id"])
 
 
-async def _seed_rejected(db: AsyncSession, user_id: uuid.UUID, n: int) -> None:
-    """Inserta n jobs 'Primary Teacher' rechazados para el usuario."""
-    for i in range(n):
-        h = f"an{i}"
-        valid = {c.key for c in Job.__table__.columns}
-        data = {
-            "hash": h,
-            "source": "test",
-            "title": f"Primary Teacher {i}",
-            "company": "C",
-            "url": f"https://x.ch/{h}",
-            "is_active": True,
-            "tags": [],
-        }
-        db.add(Job(**{k: v for k, v in data.items() if k in valid}))
-        await db.commit()
-        db.add(
-            MatchResult(
-                user_id=user_id,
-                job_hash=h,
-                score_embedding=0.1,
-                score_salary=0.1,
-                score_location=0.1,
-                score_recency=0.1,
-                score_llm=0.0,
-                score_final=10.0,
-                matching_skills=[],
-                missing_skills=[],
-                feedback="dismissed",
-            )
-        )
-        await db.commit()
+def _seed_rejected(monkeypatch, n: int) -> None:
+    """El core devuelve n ofertas 'Primary Teacher' rechazadas (A-21: el
+    analizador ya no lee `match_results`)."""
+
+    async def context(self, user_id):
+        return [
+            {
+                "title": f"Primary Teacher {i}",
+                "company": "C",
+                "tags": [],
+                "feedback": "dismissed",
+            }
+            for i in range(n)
+        ]
+
+    monkeypatch.setattr(CoreFeedback, "context", context)
 
 
 @pytest.mark.anyio
@@ -109,10 +91,10 @@ class TestSuggestions:
         assert resp.status_code == 422
 
     async def test_analyze_generates_and_lists_pending(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, monkeypatch
     ):
-        headers, user_id = await _auth(client)
-        await _seed_rejected(db_session, user_id, 3)
+        headers, _ = await _auth(client)
+        _seed_rejected(monkeypatch, 3)
 
         resp = await client.post(
             "/api/v1/analytics/analyze", headers=headers, json={"min_rejected": 2}
@@ -126,10 +108,10 @@ class TestSuggestions:
         assert pending.json()["total"] >= 1
 
     async def test_review_approve_creates_filter(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, monkeypatch
     ):
-        headers, user_id = await _auth(client)
-        await _seed_rejected(db_session, user_id, 3)
+        headers, _ = await _auth(client)
+        _seed_rejected(monkeypatch, 3)
         await client.post(
             "/api/v1/analytics/analyze", headers=headers, json={"min_rejected": 2}
         )
@@ -163,13 +145,13 @@ class TestSuggestions:
         assert resp.status_code == 404
 
     async def test_approved_suggestion_listable_as_approved(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, monkeypatch
     ):
         """Al aprobar (action='approve'), el status persistido es 'approved'
         (participio), de modo que ?status_filter=approved SÍ devuelve la
         sugerencia revisada y ya NO aparece entre las pendientes."""
-        headers, user_id = await _auth(client)
-        await _seed_rejected(db_session, user_id, 3)
+        headers, _ = await _auth(client)
+        _seed_rejected(monkeypatch, 3)
         await client.post(
             "/api/v1/analytics/analyze", headers=headers, json={"min_rejected": 2}
         )

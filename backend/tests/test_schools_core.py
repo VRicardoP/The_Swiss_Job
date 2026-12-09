@@ -41,9 +41,6 @@ async def test_native_school_vacancy_keeps_actionable_identity(
     from tests.test_matching_contract import _match_dto
 
     uid, _ = await _register(client)
-    await seed_job(db_session)
-    await seed_match(db_session, uid)
-    await db_session.commit()
     pid = uuid.uuid4()
     await set_profile_link(db_session, uid, pid)
     item = _match_dto("python_zurich", legacy=False)
@@ -71,10 +68,14 @@ async def test_native_school_vacancy_keeps_actionable_identity(
     cached, cached_total = await matcher.results(uid)
     assert cached_total == 1 and cached[0]["match"].job_hash == JOB_HASH
     pages.assert_awaited_once_with("/school-jobs")
-    # A corpus change invalidates the bounded presentation cache.
+    # A corpus change invalidates the bounded presentation cache: without the
+    # school reference the vacancy keeps its own Core identity (A-21: no local
+    # actionability filter drops it).
     clear_school_presentation_cache()
     pages.return_value = []
-    assert await matcher.results(uid) == ([], 0)
+    results, total = await matcher.results(uid)
+    assert total == 1
+    assert results[0]["match"].job_hash == item["vacancy"]["id"]
 
 
 class SchoolApi:
@@ -83,6 +84,7 @@ class SchoolApi:
         self.mid = uuid.uuid4()
         self.calls = []
         self.items = []
+        self.observations = []
         self.enabled = False
 
     def handle(self, request):
@@ -106,6 +108,12 @@ class SchoolApi:
                         },
                     }
                 ],
+                "next_cursor": None,
+            }
+        elif path == "/v1/school-jobs":
+            ref = request.url.params.get("dedup_key")
+            body = {
+                "items": [o for o in self.observations if o["source_ref"] == ref],
                 "next_cursor": None,
             }
         elif path.endswith("school-preferences"):
@@ -180,14 +188,20 @@ async def test_watchlist_writes_only_core_and_uses_core_calendar_metadata(
     await seed_match(
         db_session, uid, application_status="reviewed", draft_letter="OLD LOCAL"
     )
-    await db_session.flush()
-    await db_session.execute(
-        update(Job).where(Job.hash == JOB_HASH).values(tags=["zis_zurich"])
-    )
     await db_session.commit()
     pid = uuid.uuid4()
     await set_profile_link(db_session, uid, pid)
     api = SchoolApi(pid)
+    # A-21: the school offer comes from the Core observation, not local `jobs`.
+    api.observations.append(
+        {
+            "id": str(uuid.uuid4()),
+            "monitor_id": str(api.mid),
+            "source_ref": JOB_HASH,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "metadata": {"title": "Core Teacher", "url": "https://school.test/job"},
+        }
+    )
     api.install(monkeypatch)
     base = f"/api/v1/watchlist/match/{JOB_HASH}"
     response = await client.post(

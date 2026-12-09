@@ -6,14 +6,12 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from config import settings
 from services.catalog.core_client import CoreCatalog
 from services.catalog.port import CoreUnavailableError
 
 
 @pytest.mark.asyncio
 async def test_legacy_catalog_link_resolves_in_core_without_local_database(monkeypatch):
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     vid, ref = str(uuid.uuid4()), "a" * 32
     requests = []
 
@@ -61,7 +59,6 @@ async def test_legacy_catalog_link_resolves_in_core_without_local_database(monke
     ],
 )
 async def test_bad_alias_response_never_falls_back_to_local(monkeypatch, response):
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     db = AsyncMock()
     catalog = CoreCatalog(
         db=db,

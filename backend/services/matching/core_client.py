@@ -1,7 +1,7 @@
 """HTTP adapter for the matching feed owned by Core.
 
-It validates paginated Core results, preserves stable identities and applies the
-retained feedback/application overlay only while those separate gates require it.
+It validates paginated Core results and preserves stable identities. Core is the
+feedback authority; the BFF keeps no local feedback overlay (A-21).
 """
 
 import asyncio
@@ -14,13 +14,9 @@ from typing import Callable
 
 import httpx
 from pydantic import BaseModel, ConfigDict, FiniteFloat, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
-from models.job import Job
-from models.match_result import NEGATIVE_FEEDBACK, MatchResult
-from services.match_result_service import MatchResultService
 
 from .identity import resolve_core_profile_id
 from .port import CoreUnavailableError
@@ -249,9 +245,9 @@ class CoreJobView:
 class CoreMatchView:
     """Vista duck-type de models.match_result.MatchResult para el router.
 
-    Scores/explicacion/skills vienen del CORE (lectura del feed); feedback,
-    status, urgencia y borrador del ESCRITOR LOCAL (overlay) o defaults del
-    modelo legacy si el item aun no existe localmente.
+    Scores/explicacion/skills y feedback vienen del CORE (lectura del feed);
+    status, urgencia y borrador llevan los defaults del modelo legacy (el
+    overlay de colegios los superpone despues en el router).
     """
 
     id: uuid.UUID
@@ -367,24 +363,15 @@ def _job_view(vacancy: dict, job_ref_source: str | None) -> CoreJobView:
     )
 
 
-def _match_view(item: dict, job_ref: str, local: MatchResult | None) -> CoreMatchView:
+def _match_view(item: dict, job_ref: str) -> CoreMatchView:
     ev = item["evaluation"]
     scores = ev.get("scores") or {}
     state = item.get("state") or {}
     primary = item["vacancy"].get("primary_listing") or {}
-    created_at = (
-        local.created_at
-        if local is not None
-        else (_parse_dt(primary.get("first_seen_at")) or datetime.now(timezone.utc))
-    )
     return CoreMatchView(
-        # id estable: el del escritor local si existe; si no, derivado del
-        # eval_key del core (deterministico entre peticiones).
-        id=(
-            local.id
-            if local is not None
-            else uuid.uuid5(uuid.NAMESPACE_URL, f"jobhunt-core-eval:{ev['eval_key']}")
-        ),
+        # id estable derivado del eval_key del core (deterministico entre
+        # peticiones).
+        id=uuid.uuid5(uuid.NAMESPACE_URL, f"jobhunt-core-eval:{ev['eval_key']}"),
         job_hash=job_ref,
         score_final=float(ev["score_final"]),
         # Fase A del core: score = coseno puro en scores.similarity; el resto
@@ -397,15 +384,14 @@ def _match_view(item: dict, job_ref: str, local: MatchResult | None) -> CoreMatc
         explanation=ev.get("explanation"),
         matching_skills=ev.get("matching_skills") or [],
         missing_skills=ev.get("missing_skills") or [],
-        # Estado del ESCRITOR LOCAL (overlay); el `state` del core no tiene
-        # escritor en esta etapa (la sombra no proyecta match_results).
-        feedback=(local.feedback if local is not None else state.get("feedback")),
-        application_status=(
-            local.application_status if local is not None else "detected"
+        # El core es la autoridad del feedback (A-21: ya no hay escritor local).
+        feedback=state.get("feedback"),
+        application_status="detected",
+        urgency_score=0.0,
+        draft_letter=None,
+        created_at=(
+            _parse_dt(primary.get("first_seen_at")) or datetime.now(timezone.utc)
         ),
-        urgency_score=(local.urgency_score if local is not None else 0.0),
-        draft_letter=(local.draft_letter if local is not None else None),
-        created_at=created_at,
     )
 
 
@@ -448,8 +434,8 @@ class CoreMatching:
         db: AsyncSession,
         client_factory: Callable[[], httpx.AsyncClient] | None = None,
     ):
-        # La sesion sirve para el mapeo de identidad y el overlay del estado
-        # local; inyectable para tests (MockTransport) como en catalogo.
+        # La sesion sirve para el mapeo de identidad; inyectable para tests
+        # (MockTransport) como en catalogo.
         self._db = db
         self._client_factory = client_factory or default_client_factory
 
@@ -565,10 +551,9 @@ class CoreMatching:
             # Sin credencial no se hace ni una peticion (mismo trato que caida).
             raise CoreUnavailableError("CORE_CONSUMER_KEY no configurada")
 
-        # La rama de feedback core no excluye ningun item, asi que basta con
-        # las paginas que cubren la ventana pedida; la rama local si excluye
-        # (accionabilidad y feedback negativo) y su total exige el recorrido.
-        needed = offset + limit if settings.CORE_FEEDBACK_ENABLED else None
+        # El feed del core no excluye ningun item en el BFF, asi que basta con
+        # las paginas que cubren la ventana pedida.
+        needed = offset + limit
         items = None
         pid = str(core_profile_id)
         cached = _feed_cache.get(pid)
@@ -593,9 +578,8 @@ class CoreMatching:
                 category_window=offset + limit if category is not None else None,
             )
         # Identidad por item (candidatos DETERMINISTAS: cualquier listing
-        # `legacy:*`, no solo el primary) + respaldo accionable + overlay
-        # local en lotes. Los errores de FORMA del payload se traducen a
-        # CoreUnavailableError (P2: fallback real, nunca un 500).
+        # `legacy:*`, no solo el primary). Los errores de FORMA del payload se
+        # traducen a CoreUnavailableError (P2: fallback real, nunca un 500).
         try:
             candidates_per_item = [legacy_job_refs(it["vacancy"]) for it in items]
         except _PAYLOAD_ERRORS as exc:
@@ -607,13 +591,8 @@ class CoreMatching:
         candidates_per_item = await self._candidates_with_school_identity(
             user_id, items, candidates_per_item
         )
-        legacy_refs = [ref for cands in candidates_per_item for ref, _source in cands]
-        if settings.CORE_FEEDBACK_ENABLED:
-            return self._results_with_core_feedback(
-                items, candidates_per_item, core_total, limit, offset
-            )
-        return await self._results_with_local_overlay(
-            user_id, items, candidates_per_item, legacy_refs, limit, offset
+        return self._results_with_core_feedback(
+            items, candidates_per_item, core_total, limit, offset
         )
 
     async def _candidates_with_school_identity(
@@ -662,8 +641,8 @@ class CoreMatching:
         limit: int,
         offset: int,
     ) -> tuple[list[dict], int]:
-        """Rama CORE_FEEDBACK_ENABLED: el core es la autoridad del estado; no
-        hay overlay local que leer. Extraído de `results` (T16)."""
+        """El core es la autoridad del estado; no hay overlay local que leer.
+        Extraído de `results` (T16)."""
         # School commands still address their own stable source_ref; keep
         # that identity. Ordinary items use the UUID we already know: an
         # upstream alias can name multiple historical clones, so resolving
@@ -692,7 +671,7 @@ class CoreMatching:
                 )
                 results.append(
                     {
-                        "match": _match_view(item, ref, None),
+                        "match": _match_view(item, ref),
                         "job": _job_view(
                             item["vacancy"], source.removeprefix("legacy:")
                         ),
@@ -705,129 +684,6 @@ class CoreMatching:
         # longitud es el mismo numero.
         return results[offset : offset + limit], (
             core_total if core_total is not None else len(results)
-        )
-
-    async def _results_with_local_overlay(
-        self,
-        user_id,
-        items: list[dict],
-        candidates_per_item: list,
-        legacy_refs: list,
-        limit: int,
-        offset: int,
-    ) -> tuple[list[dict], int]:
-        """Rama legacy: excluye lo no accionable localmente y superpone el
-        feedback local. Extraído de `results` (T16)."""
-        local_by_hash: dict[str, MatchResult] = {}
-        actionable_hashes: set[str] = set()
-        if legacy_refs:
-            rows = (
-                await self._db.execute(
-                    select(MatchResult).where(
-                        MatchResult.user_id == user_id,
-                        MatchResult.job_hash.in_(legacy_refs),
-                    )
-                )
-            ).scalars()
-            local_by_hash = {mr.job_hash: mr for mr in rows}
-            # Respaldo accionable = existe el Job local (el escritor local
-            # puede registrar/upsertar feedback sobre el).
-            actionable_hashes = set(
-                (
-                    await self._db.execute(
-                        select(Job.hash).where(Job.hash.in_(legacy_refs))
-                    )
-                ).scalars()
-            )
-
-        results: list[dict] = []
-        excluded_not_actionable = 0
-        try:
-            for item, candidates in zip(items, candidates_per_item):
-                # Resolucion DETERMINISTA: primer candidato con Job local de
-                # respaldo (primary legacy primero; despues los listings
-                # legacy no-primary en orden (source, external_id)).
-                chosen = next(
-                    (c for c in candidates if c[0] in actionable_hashes), None
-                )
-                if chosen is None:
-                    # EXCLUSION POR ACCIONABILIDAD (docstring del modulo):
-                    # sin Job local el feedback devolveria 404. Cota:
-                    # reaparecen en Fase C con el flip de escritor +
-                    # idempotency key.
-                    excluded_not_actionable += 1
-                    continue
-                job_ref, ref_source = chosen
-                local = local_by_hash.get(job_ref)
-                # El escritor local manda: "not for me" desaparece aunque el
-                # core (sin escritor de feedback) aun lo sirva. G1/P3-27: el
-                # feedback negativo se busca en TODOS los candidatos del item,
-                # no solo en el elegido — un `dismissed` registrado bajo el
-                # MD5 de OTRO listing de la misma vacante tambien la descarta
-                # (edge multi-listing: antes reaparecia).
-                if any(
-                    ref in local_by_hash
-                    and local_by_hash[ref].feedback in NEGATIVE_FEEDBACK
-                    for ref, _src in candidates
-                ):
-                    continue
-                # Presentar la fuente ORIGINAL del listing resuelto, no el
-                # prefijo interno sombra.
-                source = ref_source.removeprefix(_LEGACY_SOURCE_PREFIX) or None
-                results.append(
-                    {
-                        "match": _match_view(item, job_ref, local),
-                        "job": _job_view(item["vacancy"], source),
-                    }
-                )
-        except _PAYLOAD_ERRORS as exc:
-            raise CoreUnavailableError(
-                f"payload invalido del feed del core: {type(exc).__name__}: {exc}"
-            ) from exc
-
-        total = len(results)
-        self._log_exclusions(user_id, total, excluded_not_actionable, len(items))
-        return results[offset : offset + limit], total
-
-    @staticmethod
-    def _log_exclusions(
-        user_id: uuid.UUID, served: int, excluded: int, fetched: int
-    ) -> None:
-        """Observabilidad de la EXCLUSION POR ACCIONABILIDAD (canary §15bis).
-
-        Sin esta senal, un canary cuyo feed core fuese mayormente core-nativo
-        se quedaria vacio EN SILENCIO. Por peticion: INFO con servidos/
-        excluidos cuando hay exclusion; WARNING especifico si el feed queda
-        VACIO solo por exclusiones (todo lo que el core sirvio era
-        no-accionable) — la senal del canary vacuo.
-        """
-        if excluded == 0:
-            return
-        if served == 0 and excluded == fetched:
-            logger.warning(
-                "matching core: feed VACIO solo por exclusion de accionabilidad "
-                "para user %s — %d items del core sin respaldo local "
-                "(canary sin senal util; cota Fase C)",
-                user_id,
-                excluded,
-            )
-        else:
-            logger.info(
-                "matching core: user %s — %d items servidos, %d excluidos "
-                "por accionabilidad (sin respaldo local; cota Fase C)",
-                user_id,
-                served,
-                excluded,
-            )
-
-    async def saved(
-        self, user_id: uuid.UUID, limit: int = 100, offset: int = 0
-    ) -> tuple[list[dict], int]:
-        # El lector Core se selecciona en el router junto al escritor de
-        # feedback. Este adaptador conserva sólo el estado local y no depende
-        # del módulo de feedback (evita el ciclo core_client <-> feedback).
-        return await MatchResultService(self._db).get_saved_jobs(
-            user_id=user_id, limit=limit, offset=offset
         )
 
     # ------------------------------------------------------------------ feed
