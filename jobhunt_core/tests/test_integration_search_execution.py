@@ -459,3 +459,27 @@ def test_search_delete_cascades_derived_state(db):  # noqa: F811  (la fixture, n
                 )
 
     asyncio.run(go())
+
+
+def test_every_notify_frequency_has_an_interval(db):  # noqa: F811  (la fixture, no una redefinición)
+    """A-48: el ENUM de la base y `INTERVALS` cambian juntos.
+
+    `execute_search` hace `INTERVALS[str(search.notify_frequency)]`: un valor
+    nuevo del ENUM sin intervalo haría fallar cada ejecución de esa búsqueda
+    con un `KeyError` que el log reduce a su nombre. Se compara contra el ENUM
+    MIGRADO, no contra una lista copiada aquí.
+    """
+    factory, _made = db
+
+    async def labels():
+        async with factory() as s:
+            rows = await s.execute(
+                sa.text(
+                    "SELECT e.enumlabel FROM pg_enum e "
+                    "JOIN pg_type t ON t.oid = e.enumtypid "
+                    "WHERE t.typname = 'notify_frequency'"
+                )
+            )
+            return {row.enumlabel for row in rows}
+
+    assert asyncio.run(labels()) == set(execution.INTERVALS)
