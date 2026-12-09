@@ -63,29 +63,6 @@ class _FakeRedis:
 
 
 @pytest.mark.asyncio
-class TestP320DigestMarcaDeAgua:
-    async def test_ventana_avanza_con_marca(self, monkeypatch, db_session):
-        from contextlib import asynccontextmanager
-
-        from tasks.watchlist_tasks import _DIGEST_WATERMARK_KEY, _send_digest_async
-
-        fake = _FakeRedis()
-        monkeypatch.setattr("redis.from_url", lambda *a, **k: fake)
-
-        @asynccontextmanager
-        async def _session():
-            yield db_session
-
-        with patch("database.task_session", new=_session):
-            await _send_digest_async()
-            first_mark = fake.store.get(_DIGEST_WATERMARK_KEY)
-            assert first_mark is not None, "la marca debe guardarse en el primer run"
-            await _send_digest_async()
-            second_mark = fake.store.get(_DIGEST_WATERMARK_KEY)
-        assert second_mark is not None and second_mark >= first_mark
-
-
-@pytest.mark.asyncio
 class TestP321CooldownSalud:
     @staticmethod
     def _core_factory(*, last_complete_at=None):

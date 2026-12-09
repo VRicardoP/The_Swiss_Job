@@ -5,14 +5,9 @@
   acumulan fallos. Emite notificaciones a los usuarios
   con watchlist_schools_enabled=True.
 
-DECISIÓN D.1 (gate anti-doble-motor, §15bis): `send_watchlist_digest` SÍ se
-gatea por la capacidad `matching` (se alimenta de `match_results` legacy, que
-para un perfil migrado dejan de actualizarse). `check_watchlist_health` NO: avisa
-del estado de las FUENTES, no del matching de nadie — es operativo y el core no
-lo emite.
-
-- send_watchlist_digest: digest diario con matches de la watchlist en el
-  rango score 40-69 (los que NO disparan push inmediato).
+A-10 (2026-12-09): `send_watchlist_digest` se retiró. Leía `match_results`,
+que no tiene escritor desde el corte de la cosecha nativa: corría a diario y
+nunca encontraba nada.
 """
 
 import asyncio
@@ -113,14 +108,6 @@ _SILENT_HOURS = 24
 # disabled generaba la MISMA notificación cada 6h (4/día) indefinidamente.
 _HEALTH_NOTIFIED_KEY = "watchlist_health_notified:{source}:{kind}"
 _HEALTH_NOTIFY_COOLDOWN_SECONDS = 24 * 3600
-
-# G1/P3-20 — marca de agua del digest: la ventana fija now-24h con un
-# schedule que deriva producía solapes (matches notificados dos veces) o
-# huecos (matches nunca notificados).
-_DIGEST_WATERMARK_KEY = "watchlist_digest:watermark"
-# G3/P1-1 — marcador «ya avisado» por (usuario, oferta), que es lo que
-# permite solapar la ventana sin duplicar (ver tasks/watermarks.py).
-_DIGEST_SENT_PREFIX = "watchlist_digest:sent"
 
 
 @celery_app.task(bind=True, name="tasks.watchlist.check_health")
@@ -280,135 +267,3 @@ async def _notify_users(db, users, issues: list[dict]) -> int:
 
     await db.commit()
     return count
-
-
-@celery_app.task(name="tasks.watchlist.send_digest", bind=True, max_retries=1)
-def send_watchlist_digest(self) -> dict[str, Any]:
-    """Digest diario para matches de watchlist con score 40-69 (no push)."""
-    try:
-        return asyncio.run(_send_digest_async())
-    except Exception as exc:
-        # G3/P2-9: antes se devolvía un dict de error y Celery marcaba la tarea
-        # como SUCCEEDED — con la marca de agua ya avanzada, la ventana entera
-        # se perdía en silencio. Ahora la marca avanza DESPUÉS del commit y el
-        # fallo se propaga para que haya reintento.
-        logger.error("send_watchlist_digest failed: %s", exc)
-        raise self.retry(exc=exc, countdown=120)
-
-
-async def _send_digest_async() -> dict[str, Any]:
-    from sqlalchemy import and_, select
-
-    from config import settings
-    from database import task_session
-    from models.job import Job
-    from models.match_result import MatchResult
-    from models.notification import Notification
-    from models.user import User
-    from services.matching.identity import core_profile_unlinked_sql
-
-    # G1/P3-20 — ventana por MARCA DE AGUA (antes: now-24h fija, que con la
-    # deriva del schedule producía solapes o huecos). Primera corrida:
-    # lookback de 24h.
-    # G3/P2-9 + G3/P1-1 — la marca ya NO avanza aquí: avanzaba ANTES de
-    # trabajar y, si la BD fallaba, la tarea devolvía un dict de error con la
-    # ventana ya consumida (perdida para siempre). Ahora avanza tras el commit
-    # y RETROCEDIDA el lag de seguridad; la no-duplicación la garantiza el
-    # marcador por (usuario, oferta), no el instante de la marca.
-    import redis
-
-    from tasks.watermarks import filter_unsent, save_watermark, unmark_sent
-
-    now = datetime.now(timezone.utc)
-    r = redis.from_url(settings.REDIS_URL)
-    since = None
-    raw = r.get(_DIGEST_WATERMARK_KEY)
-    if raw:
-        try:
-            value = raw.decode() if isinstance(raw, bytes) else raw
-            since = datetime.fromisoformat(value)
-        except (ValueError, AttributeError):
-            logger.warning("Marca de agua del digest inválida; ventana de 24h")
-    if since is None:
-        since = now - timedelta(hours=24)
-    watchlist_sources = _get_watchlist_sources()
-
-    try:
-        async with task_session() as db:
-            from services.schools.preferences import enabled_users
-
-            # Preserve the anti-double-matcher gate; school preferences have
-            # their own authority, independent of local/core matching.
-            users = await enabled_users(
-                db, extra_condition=core_profile_unlinked_sql(User.id)
-            )
-
-            notified = 0
-            marked: set[str] = set()
-            for user in users:
-                stmt = (
-                    select(MatchResult, Job)
-                    .join(Job, Job.hash == MatchResult.job_hash)
-                    .where(
-                        MatchResult.user_id == user.id,
-                        MatchResult.created_at >= since,
-                        # Cota superior = la marca guardada: sin ella, un match
-                        # creado entre la query y la marca se notificaría dos
-                        # veces (el cierre de P2-15 en la alerta de profesor).
-                        MatchResult.created_at <= now,
-                        Job.source.in_(watchlist_sources),
-                        and_(
-                            MatchResult.score_final
-                            >= settings.WATCHLIST_DIGEST_MIN_SCORE,
-                            MatchResult.score_final < settings.WATCHLIST_PUSH_THRESHOLD,
-                        ),
-                    )
-                    .order_by(MatchResult.score_final.desc())
-                    .limit(20)
-                )
-                rows = (await db.execute(stmt)).all()
-                if not rows:
-                    continue
-
-                # Idempotencia por (usuario, oferta): la ventana solapa a propósito
-                # para recuperar los matches que el commit de `run_matching` dejó
-                # por debajo de la marca; el marcador impide re-avisar.
-                markers = [f"{user.id}:{m.job_hash}" for m, _ in rows]
-                fresh_markers = set(filter_unsent(r, _DIGEST_SENT_PREFIX, markers))
-                fresh = [
-                    (m, j)
-                    for (m, j), marker in zip(rows, markers)
-                    if marker in fresh_markers
-                ]
-                if not fresh:
-                    continue
-                marked.update(fresh_markers)
-
-                lines = [
-                    f"• {j.company or '?'} — {j.title[:60]} (score {m.score_final:.0f})"
-                    for m, j in fresh
-                ]
-                db.add(
-                    Notification(
-                        user_id=user.id,
-                        event_type="watchlist_digest",
-                        title=f"Digest watchlist — {len(fresh)} matches potenciales",
-                        body="\n".join(lines),
-                        data={"count": len(fresh)},
-                    )
-                )
-                notified += 1
-
-            try:
-                await db.commit()
-            except Exception:
-                # Sin commit no hay notificación: los marcadores deben caer para
-                # que el reintento vuelva a construir el digest.
-                unmark_sent(r, _DIGEST_SENT_PREFIX, marked)
-                raise
-
-            # La marca solo avanza cuando las notificaciones YA están persistidas.
-            save_watermark(r, _DIGEST_WATERMARK_KEY, now)
-            return {"status": "ok", "users_notified": notified}
-    finally:
-        r.close()

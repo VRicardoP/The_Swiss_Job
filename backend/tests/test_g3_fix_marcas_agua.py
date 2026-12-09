@@ -7,10 +7,10 @@ mientras la cosecha seguía abierta → ese lote no se notifica JAMÁS y la tare
 devuelve `success`. El arreglo son dos mitades: marca con LAG (ventana
 solapada) + idempotencia POR ELEMENTO.
 
-También cubre: P2-9 (el digest de watchlist avanzaba la marca antes de trabajar
-y se tragaba el fallo), P2-8 (una búsqueda guardada rota secuestraba el barrido
+También cubre: P2-8 (una búsqueda guardada rota secuestraba el barrido
 de todos), P3-2 (la corrida de estreno notificaba el corpus entero) y P3-3 (el
-evento SSE viajaba con `notification_id: "None"`).
+evento SSE viajaba con `notification_id: "None"`). P2-9 (digest de watchlist)
+se retiró con la tarea (A-10).
 """
 
 import uuid
@@ -239,38 +239,3 @@ class TestP11DefaultsDeReloj:
             assert "clock_timestamp" in rendered, (
                 f"{column.name} sigue con now() = inicio de transacción"
             )
-
-
-@pytest.mark.asyncio
-class TestP29DigestWatchlist:
-    async def test_la_marca_no_avanza_si_la_bd_falla(self, monkeypatch):
-        from tasks.watchlist_tasks import _DIGEST_WATERMARK_KEY, _send_digest_async
-
-        fake = _FakeRedis()
-
-        def _boom():
-            raise ConnectionError("connection refused: la BD está caída")
-
-        with (
-            patch("redis.from_url", lambda *a, **k: fake),
-            patch("database.task_session", new=_boom),
-            pytest.raises(ConnectionError),
-        ):
-            await _send_digest_async()
-
-        assert fake.store.get(_DIGEST_WATERMARK_KEY) is None, (
-            "la ventana se consumió sin haber notificado nada"
-        )
-
-    async def test_la_marca_avanza_tras_el_commit(self, db_session):
-        from tasks.watchlist_tasks import _DIGEST_WATERMARK_KEY, _send_digest_async
-
-        fake = _FakeRedis()
-        with (
-            patch("redis.from_url", lambda *a, **k: fake),
-            patch("database.task_session", new=lambda: _session_of(db_session)),
-        ):
-            result = await _send_digest_async()
-
-        assert result["status"] == "ok"
-        assert fake.store.get(_DIGEST_WATERMARK_KEY) is not None

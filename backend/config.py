@@ -157,12 +157,6 @@ class Settings(BaseSettings):
     # SCHEDULER_SEARCH_INTERVAL_MINUTES tampoco tenían lector. Los avisos
     # vigentes son los cuatro por email, con sus propios ajustes NOTIFY_*.
 
-    # Watchlist colegios — thresholds del dual-channel
-    # Push inmediato si score_final + urgency_score >= threshold.
-    WATCHLIST_PUSH_THRESHOLD: float = 70.0
-    # Digest diario incluye matches con score_final entre [min, push_threshold).
-    WATCHLIST_DIGEST_MIN_SCORE: float = 40.0
-
     # Database pool (TD-20)
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
