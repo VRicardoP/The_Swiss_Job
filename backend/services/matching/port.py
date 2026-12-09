@@ -1,8 +1,8 @@
 """Read port for the matching feed owned by Core.
 
-CoreMatching supplies results, facets and saved items. Retained local
-MatchResult state is overlaid only where the feedback and application gates
-still require it. The local matching engine is no longer part of this port.
+CoreMatching supplies results and facets; saved items come from the Core
+feedback writer (services/matching/feedback.py). The local matching engine
+and the local feedback overlay are no longer part of this port.
 """
 
 import uuid
@@ -34,14 +34,4 @@ class MatchingPort(Protocol):
     ) -> tuple[list[dict], int]:
         """Feed vigente: orden score_final DESC, sin feedback negativo,
         solo vacantes activas."""
-        ...
-
-    async def saved(
-        self, user_id: uuid.UUID, limit: int = 100, offset: int = 0
-    ) -> tuple[list[dict], int]:
-        """Marcados positivos (thumbs_up/applied), orden score_final DESC.
-
-        Proyeccion PURA del estado del escritor LOCAL: hasta Fase C se sirve
-        de local en TODOS los modos (criterio unificador, docstring de
-        services/matching/seam.py)."""
         ...
