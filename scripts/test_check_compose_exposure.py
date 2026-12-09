@@ -80,16 +80,19 @@ class TestElRatchetEsRatchetYnoAmnistia:
     """La tolerancia de los dos defaults que ya existían está congelada POR
     NOMBRE, y esa diferencia es el punto: una clave nueva falla."""
 
-    def test_los_dos_tolerados_estan_escritos_explicitamente(self):
-        assert DEFAULTS_SENSIBLES_TOLERADOS == frozenset(
-            {
-                ("docker-compose.yml", "CORE_DB_PASSWORD"),
-                ("docker-compose.yml", "CORE_REDIS_PASSWORD"),
-            }
-        ), (
-            "si esta lista crece, alguien ha tolerado un default nuevo en vez de "
-            "exigirlo con ${VAR:?} — y eso es una decisión, no un detalle"
-        )
+    def test_no_queda_ningun_default_tolerado(self):
+        """A-66 cerrado (2026-12-09): los dos defaults que se toleraban pasaron
+        a `${VAR:?}`. Si esta lista crece, alguien ha tolerado un default nuevo
+        en vez de exigirlo, y eso es una decisión, no un detalle."""
+        assert DEFAULTS_SENSIBLES_TOLERADOS == frozenset()
+
+    def test_reintroducir_un_default_en_el_compose_base_falla(self, tmp_path):
+        """Control negativo de la lista vacía: el default que antes se toleraba
+        vuelve a fallar si reaparece en el compose base."""
+        fichero = tmp_path / "docker-compose.yml"
+        fichero.write_text("x: ${CORE_DB_PASSWORD:-jobhunt_core_dev}\n")
+        fallos = _revisa_claves_por_defecto(str(fichero))
+        assert any("CORE_DB_PASSWORD" in f for f in fallos), fallos
 
     def test_la_tolerancia_va_por_FICHERO_y_no_solo_por_clave(self, tmp_path):
         """Un `CORE_DB_PASSWORD:-x` en OTRO compose sí debe fallar: lo tolerado
@@ -99,6 +102,5 @@ class TestElRatchetEsRatchetYnoAmnistia:
         assert any("CORE_DB_PASSWORD" in f for f in fallos), fallos
 
     def test_el_compose_base_REAL_pasa(self):
-        """Con los dos congelados, el compose en vigor queda limpio. Si esto
-        falla, han aparecido defaults nuevos."""
+        """El compose en vigor no publica ningún default sensible."""
         assert _revisa_claves_por_defecto("docker-compose.yml") == []
