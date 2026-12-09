@@ -554,7 +554,7 @@ Tomadas por el propietario sobre `docs/PLAN_ACCION_EFICIENCIA_2026-11-26.md`, fa
 | **Sólo se fusiona `rule:merge-exact-v1`** (mismo `text_hash` y ubicación, sin salario ni `remote` contradictorios); lo demás sigue `pending` | El coseno mide plantilla (§2.1) y ningún acta midió la precisión de fusionar por similitud. Un par `rejected` no se fusiona ni por transitividad |
 | **Gana la vacante con encarnación nativa activa**, no la más antigua (se aparta de ADR-04) | La más antigua sería la copia `legacy:*`, que el archivado retira a los 120 días |
 | **No hay «deshacer fusión»** | Los datos para hacerlo están en `merge_transfers` |
-| **Cierre por ausencia sólo en barridos `exhaustive`** (arbeitnow, ostjob, zentraljob, stelle_admin, swissdevjobs, financejobs), tras 3 barridos | `complete` no vale: también lo es un barrido con `max_pages` o ventana de fechas. Las incrementales siguen en 120 días |
+| **Cierre por ausencia sólo en barridos `exhaustive`** (arbeitnow, ostjob, zentraljob, stelle_admin, swissdevjobs), tras 3 barridos | `complete` no vale: también lo es un barrido con `max_pages` o ventana de fechas. Las incrementales siguen en 120 días. **financejobs queda fuera (decisión del 09-12-2026):** su scope lleva `max_pages: 10` (100 ofertas) y nunca llega a la página vacía, así que no es exhaustivo; subir el tope exigiría tocar producción y no se hace |
 | **Un portal exhaustivo que trunque en silencio** cerraría lo ausente tras 3 barridos | No hay tope de proporción: el primer cierre legítimo ya era el 83 % de arbeitnow |
 | **`legacy:*` no se cierra por ausencia** | Sigue vigente la cota de §N |
 | **Portfolio sólo resume lo que muestra** | La cuota de Groq da para unos 230 resúmenes al día |
