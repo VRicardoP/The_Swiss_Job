@@ -10,8 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from models.job import Job
-from models.match_result import MatchResult
 from services import scheduler as sched_mod
 from services.sse_manager import SSEManager
 from utils.redact import redact_credentials
@@ -161,32 +159,25 @@ async def test_a20_09_d10_history_y_saved_nunca_llaman_al_llm(
     `translate` llega ya al LLM. Antes, sin `translate=false`, SÍ se traducía
     en la petición: ese era el control negativo de A20-09 y ahora es el fallo."""
     from services.groq_service import GroqService
+    from services.matching.core_client import _job_view, _match_view
 
-    headers, user_id = await _registrar(client)
-    h = uuid.uuid4().hex
-    db_session.add(
-        Job(
-            hash=h,
-            source="arbeitnow",
-            title="Softwareentwickler gesucht",
-            company="Firma",
-            url=f"https://ejemplo.test/{h}",
-            language="de",
-        )
-    )
-    db_session.add(
-        MatchResult(
-            user_id=user_id,
-            job_hash=h,
-            score_embedding=0.8,
-            score_salary=0.5,
-            score_location=0.5,
-            score_recency=0.5,
-            score_final=80.0,
-            feedback="thumbs_up",
-        )
-    )
-    await db_session.commit()
+    headers, _user_id = await _registrar(client)
+    vacancy = {
+        "id": str(uuid.uuid4()),
+        "title": "Softwareentwickler gesucht",
+        "company": "Firma",
+        "language": "de",
+        "primary_listing": {"source": "arbeitnow", "url": "https://ejemplo.test/x"},
+    }
+    item = {
+        "vacancy": vacancy,
+        "evaluation": {"eval_key": "e1", "score_final": 80.0, "scores": {}},
+        "state": {"feedback": "thumbs_up"},
+    }
+    fila = {
+        "match": _match_view(item, vacancy["id"]),
+        "job": _job_view(vacancy, "arbeitnow"),
+    }
 
     llamadas: list[list[str]] = []
 
@@ -196,19 +187,16 @@ async def test_a20_09_d10_history_y_saved_nunca_llaman_al_llm(
 
     monkeypatch.setattr(GroqService, "get_chat_response", get_chat_response)
     monkeypatch.setattr(GroqService, "is_available", property(lambda self: True))
-    from services.match_result_service import MatchResultService
 
-    service = MatchResultService(db_session)
-
-    async def results(user_id, limit=20, offset=0):
-        return await service.get_results(user_id, limit, offset)
-
-    async def saved(user_id, limit=100, offset=0):
-        return await service.get_saved_jobs(user_id, limit, offset)
+    async def leer(user_id, limit=20, offset=0):
+        return [fila], 1
 
     async def matching(*args):
-        return SimpleNamespace(results=results, saved=saved)
+        return SimpleNamespace(results=leer)
 
+    monkeypatch.setattr(
+        "routers.match.feedback_writer", lambda db: SimpleNamespace(saved=leer)
+    )
     monkeypatch.setattr("routers.match.resolve_matching", matching)
 
     async def no_school_overlay(db, user_id, rows):
@@ -220,6 +208,6 @@ async def test_a20_09_d10_history_y_saved_nunca_llaman_al_llm(
         r = await client.get(f"{ruta}{sufijo}", headers=headers)
         assert r.status_code == 200, r.text
         assert r.json()["total"] == 1
-        # Fila del archivo local `jobs`: sin `title_en`, se sirve el original.
+        # Vacante del core sin `title_en`: se sirve el original.
         assert r.json()["data"][0]["job_title_en"] is None
     assert llamadas == [], "servir nunca llama al LLM (D10)"

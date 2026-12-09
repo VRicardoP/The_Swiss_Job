@@ -1,33 +1,17 @@
-"""CONTRACT TESTS de la capacidad MATCHING — A.SEAM (plan §15bis).
+"""CONTRACT TESTS de la capacidad MATCHING contra el feed del core.
 
-El MISMO juego de casos (CASES) se ejecuta contra las DOS implementaciones
-del puerto MatchingPort:
+`CoreMatching` se ejecuta contra un /v1 FAKE cuya forma replica el contrato
+REAL del core (jobhunt_core/api/v1.py + api/schemas.py: MatchesPageDTO con
+items {vacancy, evaluation, state}, keyset opaco, ETag de pagina con
+If-None-Match -> 304, auth Bearer key_id.secret, 404 ErrorDTO). El backend
+legacy no importa jobhunt_core (frontera estricta, plan §21), por eso el DTO
+se replica aqui como dict.
 
-- `local`: MatchResultService sobre `match_results` + `jobs` (BD de test).
-- `core`: cliente del feed contra un /v1 FAKE cuya forma replica el contrato
-  REAL del core (jobhunt_core/api/v1.py + api/schemas.py: MatchesPageDTO
-  con items {vacancy, evaluation, state}, keyset opaco, ETag de pagina con
-  If-None-Match -> 304, auth Bearer key_id.secret, 404 ErrorDTO). El backend
-  legacy no importa jobhunt_core (frontera estricta, plan §21), por eso el
-  DTO se replica aqui como dict.
-
-Se afirma forma y semantica equivalentes DONDE EL CONTRATO LO EXIGE
-(criterio unificador — docstring de services/matching/seam.py: mientras el
-escritor sea LOCAL, nada visible es no-accionable y ningun estado local es
-inaccesible):
-- feed (results): mismos job_hash (identidad legacy via external_id del
-  primary_listing `legacy:*` — el mapeo job_ref de la sombra), mismo orden
-  (score_final DESC), mismo total, mismo contenido de la oferta y MISMO
-  estado del escritor local (feedback/status/borrador superpuestos; el
-  feedback negativo local EXCLUYE el item tambien en el core).
-- items sin respaldo local accionable (core-nativos o sin Job local): se
-  EXCLUYEN del feed servido por el core en esta etapa (su feedback local
-  seria 404). Cota fijada aqui: reapareceran en Fase C con el flip de
-  escritor + idempotency key.
-- saved: proyeccion PURA del estado del escritor local — se sirve de LOCAL
-  en TODOS los modos (equivalencia exigida tambien contra CoreMatching).
-- La ESCALA de scores NO se compara (Fase A core = coseno; legacy =
-  multifactor 0-100): el contrato solo exige la forma del breakdown.
+A-21: el core es la UNICA autoridad del estado del usuario. Ya no hay overlay
+local sobre `match_results` ni exclusion por accionabilidad: el feed se sirve
+tal cual lo entrega el core, con la identidad de la vacante (UUID canonico).
+La ESCALA de scores NO se compara (Fase A core = coseno): el contrato solo
+exige la forma del breakdown.
 """
 
 import hashlib
@@ -39,8 +23,6 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
-from models.job import Job
-from models.match_result import MatchResult
 from models.user import User
 from routers.match import _to_match_response
 from schemas.match import MatchResultResponse
@@ -66,11 +48,6 @@ CASES = {
         "description": "Build Python APIs with FastAPI and PostgreSQL",
         "score_final": 92.5,
         "similarity": 0.925,
-        # Estado del ESCRITOR LOCAL que el core debe superponer:
-        "feedback": "thumbs_up",
-        "application_status": "drafted",
-        "urgency_score": 3.5,
-        "draft_letter": "Dear Hiring Team, ...",
     },
     "devops_remote": {
         "title": "DevOps Engineer",
@@ -80,15 +57,8 @@ CASES = {
         "description": None,
         "score_final": 55.25,
         "similarity": 0.5525,
-        "feedback": None,
-        "application_status": "detected",
-        "urgency_score": 0.0,
-        "draft_letter": None,
     },
-    # Feedback negativo LOCAL: debe desaparecer del feed en AMBOS backends
-    # (en el core, via overlay del escritor local — la sombra no proyecta
-    # match_results, el core no sabe nada de este thumbs_down).
-    "rejected_one": {
+    "sales_geneva": {
         "title": "Sales Manager",
         "company": "Gamma SA",
         "url": "https://example.com/job/sales",
@@ -96,41 +66,20 @@ CASES = {
         "description": "Sell things",
         "score_final": 70.0,
         "similarity": 0.7,
-        "feedback": "thumbs_down",
-        "application_status": "detected",
-        "urgency_score": 0.0,
-        "draft_letter": None,
     },
 }
 
-# Visibles en el feed (sin feedback negativo), en orden score DESC.
-VISIBLE_ORDER = ["python_zurich", "devops_remote"]
+# Orden del feed servido (score DESC). El core ya excluye el feedback negativo.
+VISIBLE_ORDER = ["python_zurich", "sales_geneva", "devops_remote"]
 
-# Identidades: MD5 legacy compartido por AMBOS backends (el feed core viaja
-# con external_id legacy en el primary_listing `legacy:*`); UUID de vacante
-# solo interno al core.
+# Identidades: MD5 legacy en el primary_listing `legacy:*` y UUID de la
+# vacante, que es la identidad que el BFF sirve.
 CASE_HASHES = {n: hashlib.md5(n.encode()).hexdigest() for n in CASES}
 CASE_VACANCY_IDS = {n: str(uuid.uuid5(uuid.NAMESPACE_URL, f"vac:{n}")) for n in CASES}
 
 LEGACY_SOURCE = "test_source"
 TEST_CONSUMER_KEY = "testkid.testsecret"
 FAKE_PAGE_SIZE = 2  # fuerza paginacion keyset real en el fake
-
-# Campos de la oferta cuya equivalencia EXIGE el contrato entre backends.
-JOB_EQUIVALENT_FIELDS = (
-    "job_title",
-    "job_company",
-    "job_url",
-    "job_tags",
-    "job_source",
-)
-# Estado del escritor local que el core debe superponer identico.
-STATE_EQUIVALENT_FIELDS = (
-    "feedback",
-    "application_status",
-    "urgency_score",
-    "has_draft",
-)
 
 
 @pytest.fixture(autouse=True)
@@ -143,52 +92,17 @@ def _clean_seam_caches():
 
 
 # ---------------------------------------------------------------------------
-# Semilla local (usuario + jobs + match_results)
+# Semilla: usuario local (el vinculo de identidad lo exige)
 # ---------------------------------------------------------------------------
 
 
-async def seed_local(db: AsyncSession) -> uuid.UUID:
+async def seed_user(db: AsyncSession) -> uuid.UUID:
     user = User(
         email=f"contract-{uuid.uuid4().hex[:8]}@example.com",
         hashed_password="x",
         gdpr_consent=True,
     )
     db.add(user)
-    await db.flush()
-    for name, case in CASES.items():
-        db.add(
-            Job(
-                hash=CASE_HASHES[name],
-                source=LEGACY_SOURCE,
-                title=case["title"],
-                company=case["company"],
-                url=case["url"],
-                description=case["description"],
-                description_snippet=(
-                    case["description"][:500] if case["description"] else None
-                ),
-                tags=case["tags"],
-                is_active=True,
-            )
-        )
-        db.add(
-            MatchResult(
-                user_id=user.id,
-                job_hash=CASE_HASHES[name],
-                score_embedding=case["similarity"],
-                score_salary=0.0,
-                score_location=0.0,
-                score_recency=0.0,
-                score_llm=0.0,
-                score_final=case["score_final"],
-                matching_skills=[],
-                missing_skills=[],
-                feedback=case["feedback"],
-                application_status=case["application_status"],
-                urgency_score=case["urgency_score"],
-                draft_letter=case["draft_letter"],
-            )
-        )
     await db.commit()
     return user.id
 
@@ -239,8 +153,7 @@ def _match_dto(name: str, legacy: bool = True) -> dict:
             "matching_skills": None,
             "missing_skills": None,
         },
-        # Estado del CORE: sin escritor en esta etapa (la sombra no proyecta
-        # match_results) — el overlay local es quien aporta feedback/status.
+        # Estado del CORE: la autoridad del feedback (A-21).
         "state": {"saved": False, "dismissed": False, "feedback": None, "notes": None},
     }
 
@@ -321,11 +234,11 @@ def make_core_matching(
 
 @pytest.fixture
 async def seeded(db_session):
-    """Usuario + casos locales + vinculo de identidad + feed fake del core.
+    """Usuario + vinculo de identidad + feed fake del core.
 
     Devuelve (user_id, matchings, fake) con `matchings` = dict impl -> puerto.
     """
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     core_profile_id = uuid.uuid4()
     await set_profile_link(db_session, user_id, core_profile_id, updated_by="tests")
     ordered = sorted(CASES, key=lambda n: CASES[n]["score_final"], reverse=True)
@@ -343,7 +256,7 @@ async def seeded(db_session):
 
 @pytest.mark.parametrize("impl", ["core"])
 async def test_results_shape_maps_to_match_result_response(seeded, impl):
-    """FORMA: los items de ambos backends pasan por el mapeo REAL del router
+    """FORMA: los items pasan por el mapeo REAL del router
     (_to_match_response) y validan como MatchResultResponse."""
     user_id, matchings, _ = seeded
     items, total = await matchings[impl].results(user_id)
@@ -351,26 +264,16 @@ async def test_results_shape_maps_to_match_result_response(seeded, impl):
     for item in items:
         resp = _to_match_response(item)
         assert isinstance(resp, MatchResultResponse)
-        assert resp.job_hash in CASE_HASHES.values()
-
-
-@pytest.mark.parametrize("impl", ["core"])
-async def test_results_exclude_local_negative_feedback(seeded, impl):
-    """El thumbs_down escrito por el ESCRITOR LOCAL excluye el item tambien
-    cuando el feed lo sirve el core (que no sabe nada de ese feedback)."""
-    user_id, matchings, _ = seeded
-    items, _ = await matchings[impl].results(user_id)
-    hashes = {i["match"].job_hash for i in items}
-    assert CASE_HASHES["rejected_one"] not in hashes
+        assert resp.job_hash in CASE_VACANCY_IDS.values()
 
 
 @pytest.mark.parametrize("impl", ["core"])
 async def test_results_pagination_slice(seeded, impl):
-    """limit/offset con total EXACTO en ambos backends."""
+    """limit/offset con total EXACTO."""
     user_id, matchings, _ = seeded
     items, total = await matchings[impl].results(user_id, limit=1, offset=1)
     assert total == len(VISIBLE_ORDER)
-    assert [i["match"].job_hash for i in items] == [CASE_HASHES[VISIBLE_ORDER[1]]]
+    assert [i["match"].job_hash for i in items] == [CASE_VACANCY_IDS[VISIBLE_ORDER[1]]]
 
 
 async def test_core_walks_keyset_pages_and_preserves_order(seeded):
@@ -411,7 +314,7 @@ async def test_core_category_feed_expands_pages_for_deep_windows(seeded):
 
 
 async def test_core_facets_validates_the_strict_contract(db_session):
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     core_profile_id = uuid.uuid4()
     await set_profile_link(db_session, user_id, core_profile_id)
     payload = {
@@ -449,7 +352,7 @@ async def test_core_facets_ignore_unknown_fields_but_not_broken_known_ones(
     still fails closed."""
     from services.matching.core_client import CoreUnavailableError, _facets_cache
 
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     core_profile_id = uuid.uuid4()
     await set_profile_link(db_session, user_id, core_profile_id)
     known = {
@@ -495,7 +398,6 @@ async def test_recent_warmed_feed_serves_category_without_core_roundtrip(
 
     core_client._feed_cache[pid] = ("v1", items, len(items))
     core_client._feed_verified_at[pid] = core_client.time.monotonic()
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
 
     results, total = await core.results(user_id, category="A")
 
@@ -527,50 +429,29 @@ def _orphan_dto(orphan_hash: str, eval_key: str) -> dict:
     return extra
 
 
-def _add_job(db_session, job_hash: str) -> None:
-    """Job local minimo (respaldo accionable) para una identidad huerfana."""
-    db_session.add(
-        Job(
-            hash=job_hash,
-            source=LEGACY_SOURCE,
-            title=f"Orphan {job_hash[:8]}",
-            company="Orphan Co",
-            url=f"https://example.com/job/{job_hash}",
-            is_active=True,
-        )
-    )
-
-
-async def test_core_item_without_local_row_uses_model_defaults(db_session):
-    """Item del feed core con Job local pero SIN fila match_result: se sirve
-    con los defaults del modelo legacy (feedback None, status 'detected') e
-    id deterministico."""
-    user_id = await seed_local(db_session)
+async def test_core_item_uses_model_defaults_for_local_state(db_session):
+    """Item del feed core: estado de candidatura con los defaults del modelo
+    legacy (status 'detected'), feedback del core e id deterministico."""
+    user_id = await seed_user(db_session)
     core_profile_id = uuid.uuid4()
     await set_profile_link(db_session, user_id, core_profile_id)
-    # identidad legacy DISTINTA de todo match_result local, con Job local
-    orphan_hash = "a" * 32
-    _add_job(db_session, orphan_hash)
-    await db_session.commit()
-    fake = FakeFeed(core_profile_id, [_orphan_dto(orphan_hash, "eval-orphan")])
+    dto = _orphan_dto("a" * 32, "eval-orphan")
+    fake = FakeFeed(core_profile_id, [dto])
     core = make_core_matching(db_session, fake.transport())
     items, total = await core.results(user_id)
     assert total == 1
     match = items[0]["match"]
-    assert match.job_hash == orphan_hash
+    assert match.job_hash == dto["vacancy"]["id"]
     assert match.feedback is None
     assert match.application_status == "detected"
     assert match.id == uuid.uuid5(uuid.NAMESPACE_URL, "jobhunt-core-eval:eval-orphan")
 
 
-async def test_core_native_vacancy_excluded_until_phase_c(db_session):
-    """Vacante SIN listing legacy (core-nativa): sin respaldo local
-    accionable — su feedback local seria 404 — se EXCLUYE del feed (criterio
-    unificador). Cota: reaparece en Fase C con el flip de escritor +
-    idempotency key. La identidad que presentaria sigue fijada por
-    legacy_job_ref: UUID CANONICO (leccion del MD5: jamas una forma ambigua
-    de 32 hex)."""
-    user_id = await seed_local(db_session)
+async def test_core_native_vacancy_is_served_with_canonical_uuid(db_session):
+    """Vacante SIN listing legacy (core-nativa): se sirve (A-21 retiro la
+    exclusion por accionabilidad) con su UUID CANONICO como identidad
+    (leccion del MD5: jamas una forma ambigua de 32 hex)."""
+    user_id = await seed_user(db_session)
     core_profile_id = uuid.uuid4()
     await set_profile_link(db_session, user_id, core_profile_id)
     dto = _match_dto("devops_remote", legacy=False)
@@ -581,100 +462,8 @@ async def test_core_native_vacancy_excluded_until_phase_c(db_session):
     fake = FakeFeed(core_profile_id, [dto])
     core = make_core_matching(db_session, fake.transport())
     items, total = await core.results(user_id)
-    assert items == [] and total == 0
-
-
-async def test_core_legacy_item_without_local_job_excluded(db_session):
-    """Item con identidad legacy pero SIN Job local: el upsert de feedback
-    exige el Job (FK) => sin respaldo accionable, se excluye igual que el
-    core-nativo (misma cota de Fase C)."""
-    user_id = await seed_local(db_session)
-    core_profile_id = uuid.uuid4()
-    await set_profile_link(db_session, user_id, core_profile_id)
-    fake = FakeFeed(core_profile_id, [_orphan_dto("b" * 32, "eval-no-job")])
-    core = make_core_matching(db_session, fake.transport())
-    items, total = await core.results(user_id)
-    assert items == [] and total == 0
-
-
-async def test_core_exclusion_logged_as_info_with_counts(db_session, caplog):
-    """La exclusion por accionabilidad SE MIDE: feed con 1 item accionable +
-    1 core-nativo => INFO por peticion con servidos/excluidos. Sin esta senal
-    un canary con feed mayormente core-nativo se vaciaria en silencio."""
-    import logging
-
-    user_id = await seed_local(db_session)
-    core_profile_id = uuid.uuid4()
-    await set_profile_link(db_session, user_id, core_profile_id)
-    orphan_hash = "e" * 32  # accionable: tiene Job local
-    _add_job(db_session, orphan_hash)
-    await db_session.commit()
-    fake = FakeFeed(
-        core_profile_id,
-        [
-            _orphan_dto(orphan_hash, "eval-log-served"),
-            _match_dto("devops_remote", legacy=False),  # core-nativo: excluido
-        ],
-    )
-    core = make_core_matching(db_session, fake.transport())
-    with caplog.at_level(logging.INFO, logger="services.matching.core_client"):
-        items, total = await core.results(user_id)
     assert total == 1
-    records = [r for r in caplog.records if r.name == "services.matching.core_client"]
-    infos = [r for r in records if r.levelno == logging.INFO]
-    assert len(infos) == 1
-    msg = infos[0].getMessage()
-    assert "1 items servidos" in msg and "1 excluidos" in msg
-    # Con exclusion parcial NO es el caso del canary vacuo: cero WARNING.
-    assert not [
-        r
-        for r in records
-        if r.levelno == logging.WARNING
-        and "VACIO solo por exclusion de accionabilidad" in r.getMessage()
-    ]
-
-
-async def test_core_feed_empty_only_by_exclusion_warns(db_session, caplog):
-    """Feed integramente no-accionable => queda VACIO solo por exclusiones:
-    WARNING especifico (la senal del canary vacuo)."""
-    import logging
-
-    user_id = await seed_local(db_session)
-    core_profile_id = uuid.uuid4()
-    await set_profile_link(db_session, user_id, core_profile_id)
-    fake = FakeFeed(
-        core_profile_id,
-        [
-            _match_dto("devops_remote", legacy=False),  # core-nativo
-            _orphan_dto("f" * 32, "eval-log-nojob"),  # legacy sin Job local
-        ],
-    )
-    core = make_core_matching(db_session, fake.transport())
-    with caplog.at_level(logging.INFO, logger="services.matching.core_client"):
-        items, total = await core.results(user_id)
-    assert items == [] and total == 0
-    records = [r for r in caplog.records if r.name == "services.matching.core_client"]
-    warns = [
-        r
-        for r in records
-        if r.levelno == logging.WARNING
-        and "VACIO solo por exclusion de accionabilidad" in r.getMessage()
-    ]
-    assert len(warns) == 1
-    msg = warns[0].getMessage()
-    assert "VACIO solo por exclusion de accionabilidad" in msg and "2 items" in msg
-
-
-async def test_core_no_exclusions_logs_nothing(seeded, caplog):
-    """Feed 100% accionable: ni INFO ni WARNING (no ensuciar el log)."""
-    import logging
-
-    user_id, matchings, _ = seeded
-    with caplog.at_level(logging.INFO, logger="services.matching.core_client"):
-        await matchings["core"].results(user_id)
-    assert [
-        r for r in caplog.records if r.name == "services.matching.core_client"
-    ] == []
+    assert items[0]["match"].job_hash == ref
 
 
 async def test_core_strips_shadow_source_prefix(seeded):
@@ -682,11 +471,6 @@ async def test_core_strips_shadow_source_prefix(seeded):
     user_id, matchings, _ = seeded
     items, _ = await matchings["core"].results(user_id)
     assert {i["job"].source for i in items} == {LEGACY_SOURCE}
-
-
-# ---------------------------------------------------------------------------
-# saved(): proyeccion del escritor LOCAL — se sirve de local en TODOS los modos
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -701,7 +485,7 @@ async def test_core_unlinked_user_makes_no_request(db_session):
     def fail_on_any_request(request: httpx.Request) -> httpx.Response:
         pytest.fail(f"peticion emitida sin vinculo de identidad: {request.url}")
 
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     core = make_core_matching(db_session, httpx.MockTransport(fail_on_any_request))
     with pytest.raises(CoreUnavailableError):
         await core.results(user_id)
@@ -712,7 +496,7 @@ async def test_core_without_configured_credential_makes_no_request(
 ):
     """Con vinculo pero sin CORE_CONSUMER_KEY: ni una peticion (factory
     por defecto de produccion)."""
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     await set_profile_link(db_session, user_id, uuid.uuid4())
     monkeypatch.setattr(settings, "CORE_CONSUMER_KEY", "")
     core = CoreMatching(db_session)  # factory por defecto (produccion)
@@ -732,7 +516,7 @@ async def test_core_rejects_bad_credential_as_unavailable(seeded, db_session):
 async def test_core_stale_profile_link_404_is_unavailable(db_session):
     """Vinculo apuntando a un perfil que el core no reconoce para este
     consumer (404 indistinguible del contrato): configuracion, no datos."""
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     await set_profile_link(db_session, user_id, uuid.uuid4())
     # El fake solo conoce OTRO perfil => responde 404 para el vinculado.
     fake = FakeFeed(uuid.uuid4(), [])
@@ -745,7 +529,7 @@ async def test_core_down_raises_unavailable(db_session):
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
 
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     await set_profile_link(db_session, user_id, uuid.uuid4())
     core = make_core_matching(db_session, httpx.MockTransport(refuse))
     with pytest.raises(CoreUnavailableError):
@@ -754,7 +538,7 @@ async def test_core_down_raises_unavailable(db_session):
 
 async def test_core_repeated_cursor_hits_loop_guard(db_session):
     """Un feed anomalo que repite cursor no cuelga el BFF: cota anti-bucle."""
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     core_profile_id = uuid.uuid4()
     await set_profile_link(db_session, user_id, core_profile_id)
 
@@ -798,29 +582,6 @@ async def _register(client) -> tuple[uuid.UUID, dict]:
 # ---------------------------------------------------------------------------
 
 
-def _core_first_dto(name: str, md5: str) -> dict:
-    """Vacante con orden de ingestion CORE→LEGACY: el primary_listing es la
-    fuente core-nativa y el listing sombra `legacy:*` llego DESPUES (attach
-    por URL) — el MD5 accionable viaja en listings[], no en el primary."""
-    dto = _match_dto(name, legacy=False)
-    url = CASES[name]["url"]
-    dto["vacancy"]["listings"] = [
-        {
-            "source": "partner_feed",
-            "external_id": f"ext-{name}",
-            "url": url,
-            "apply_url": None,
-        },
-        {
-            "source": f"legacy:{LEGACY_SOURCE}",
-            "external_id": md5,
-            "url": url,
-            "apply_url": None,
-        },
-    ]
-    return dto
-
-
 def test_legacy_job_refs_deterministic_order():
     """Resolucion DETERMINISTA: primary legacy primero; despues el resto de
     listings `legacy:*` ordenados por (source, external_id), sin duplicados."""
@@ -857,33 +618,13 @@ def test_legacy_job_refs_deterministic_order():
     ]
 
 
-async def test_core_first_ingestion_keeps_actionable_md5(db_session):
-    """ESCENARIO DEL REVISOR (P2): vacante ingerida primero por el core y
-    despues adjuntada al legacy por URL — el listing `legacy:*` NO es el
-    primary. El item debe conservar su MD5 accionable (antes: se resolvia a
-    UUID y la exclusion por accionabilidad lo tiraba del feed)."""
-    user_id = await seed_local(db_session)
-    core_profile_id = uuid.uuid4()
-    await set_profile_link(db_session, user_id, core_profile_id)
-    md5 = "9" * 32
-    _add_job(db_session, md5)  # respaldo local accionable del alias legacy
-    await db_session.commit()
-    fake = FakeFeed(core_profile_id, [_core_first_dto("devops_remote", md5)])
-    core = make_core_matching(db_session, fake.transport())
-    items, total = await core.results(user_id)
-    assert total == 1  # NO excluido
-    assert items[0]["match"].job_hash == md5  # identidad MD5 accionable
-    # La fuente presentada es la ORIGINAL del listing resuelto, sin prefijo.
-    assert items[0]["job"].source == LEGACY_SOURCE
-
-
 # ---------------------------------------------------------------------------
 # Payloads invalidos en un 200 (P2 rev. externa): CoreUnavailableError
 # ---------------------------------------------------------------------------
 
 
 async def _linked_user(db_session) -> uuid.UUID:
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     await set_profile_link(db_session, user_id, uuid.uuid4())
     return user_id
 
@@ -926,7 +667,7 @@ async def test_core_incompatible_schema_200_is_unavailable(db_session, body, pat
 async def test_core_item_with_missing_evaluation_is_unavailable(db_session):
     """Vacancy bien formada y accionable pero SIN evaluation: forma
     incompatible con MatchDTO => indisponibilidad, no un KeyError => 500."""
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     core_profile_id = uuid.uuid4()
     await set_profile_link(db_session, user_id, core_profile_id)
     dto = _match_dto("python_zurich")
@@ -967,7 +708,7 @@ async def test_core_broken_item_types_are_unavailable(
     finito): el DTO privado los detecta ANTES de construir vistas =>
     CoreUnavailableError, nunca el response model reventando FUERA del
     fallback (P2)."""
-    user_id = await seed_local(db_session)
+    user_id = await seed_user(db_session)
     await set_profile_link(db_session, user_id, uuid.uuid4())
     dto = _match_dto("python_zurich")
     dto[section][field] = value

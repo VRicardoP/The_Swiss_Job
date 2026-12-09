@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from config import settings
 from services.matching.core_client import CoreMatching
 from services.matching.identity import set_profile_link
 from tests.test_matching_contract import _register, _match_dto
@@ -26,7 +25,6 @@ async def test_native_feed_uses_canonical_id_except_school_commands(
     source,
     keep_school_ref,
 ):
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     uid, _ = await _register(client)
     await set_profile_link(db_session, uid, uuid.uuid4())
     item = _match_dto("python_zurich", legacy=True)
