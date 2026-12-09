@@ -38,7 +38,16 @@ RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
 class _RetryableSearchError(RuntimeError):
-    """Sanitized marker that never carries request headers or URL values."""
+    """Sanitized marker that never carries request headers or URL values.
+
+    Only the HTTP status travels (`status_code`), so `blocking_status` can tell
+    the kill-switch about a 429/503 without the response — whose request holds
+    the RapidAPI key — entering the exception chain (#36).
+    """
+
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @dataclass(frozen=True)
@@ -182,11 +191,17 @@ async def search_raw(http: httpx.AsyncClient, params: SearchParams) -> list[dict
                 follow_redirects=False,
             ) as response:
                 if response.status_code in RETRY_STATUSES:
-                    raise _RetryableSearchError(f"http_{response.status_code}")
+                    raise _RetryableSearchError(
+                        f"http_{response.status_code}", response.status_code
+                    )
                 if response.status_code != 200:
-                    raise ProviderResponseError(
+                    error = ProviderResponseError(
                         f"{SOURCE_NAME}: HTTP {response.status_code}"
                     )
+                    error.status_code = (
+                        response.status_code
+                    )  # ver _RetryableSearchError
+                    raise error
                 chunks, size = [], 0
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)

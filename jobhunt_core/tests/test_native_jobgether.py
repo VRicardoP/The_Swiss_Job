@@ -86,11 +86,12 @@ def test_late_failure_preserves_prefix(monkeypatch):
     assert not result.complete and result.error == "http_403"
 
 
-def test_page_cap_is_explicitly_partial(monkeypatch):
+def test_reaching_the_page_cap_is_a_complete_sweep(monkeypatch):
+    # DT-148 E2: one rule for every provider — reaching the budget, declared or
+    # the provider's own cap, is the work the sweep set out to do.
     result, calls = fetch([{"data": [raw()], "maxPages": 4}] * 3, monkeypatch)
-    assert len(calls) == 3 and not result.complete
-    # A-04: partial, but the source did nothing wrong — no failure, no backoff.
-    assert result.error is None
+    assert len(calls) == 3 and result.complete
+    assert result.error is None and not result.exhaustive
 
 
 @pytest.mark.parametrize(

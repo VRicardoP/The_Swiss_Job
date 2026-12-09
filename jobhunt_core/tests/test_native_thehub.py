@@ -127,3 +127,34 @@ def test_a_blocked_detail_also_counts_as_a_block(monkeypatch):
     )
     assert len(result.listings) == 1 and result.error
     assert result.blocked_with == 429
+
+
+def test_a_spent_time_budget_is_partial_not_a_failure(monkeypatch):
+    """A-04: our own clock running out is not the source failing."""
+    from jobhunt_core.harvest.providers import native_thehub as module
+
+    from types import SimpleNamespace
+
+    # Only the provider's clock: patching `time.monotonic` itself would also
+    # move asyncio's and httpx's.
+    clock = iter([0, 0, 0])
+    monkeypatch.setattr(
+        module, "time", SimpleNamespace(monotonic=lambda: next(clock, 10_000))
+    )
+    result, _ = fetch(
+        [{"docs": [item(), item(2)], "pages": 1}], monkeypatch=monkeypatch
+    )
+    assert len(result.listings) == 1
+    assert result.complete is False and result.error is None
+
+
+def test_the_first_error_is_the_one_reported(monkeypatch):
+    """E3: a later failure must not overwrite the first, as everywhere else."""
+    result, _ = fetch(
+        [{"docs": [item(), item(2), item(3)], "pages": 1}],
+        details={f"{1:024x}": {"broken": True}, f"{2:024x}": 429},
+        monkeypatch=monkeypatch,
+    )
+    assert len(result.listings) == 1
+    assert result.error == "ProviderResponseError"
+    assert result.blocked_with == 429

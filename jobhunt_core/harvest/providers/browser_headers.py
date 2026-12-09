@@ -46,6 +46,18 @@ BROWSER_HEADERS = {
 MAX_PAGES_PARAM = "max_pages"
 
 
+def swept(exhausted: bool, pages: int, budget: int) -> bool:
+    """Did the sweep do the whole job? One rule for every provider (DT-148 E2).
+
+    The listing running out (`exhausted`) or reaching the page budget —declared
+    by the scope or the provider's own cap— is a COMPLETE harvest: it is the
+    work the sweep set out to do (D7). Only `exhausted` can back `exhaustive`.
+    Measured 2026-12-09: gastrojob and myscience fill their undeclared cap
+    every sweep; a declared-only rule would leave them partial forever.
+    """
+    return exhausted or pages >= budget
+
+
 def page_budget(params, cap):
     """Declared page budget of a scope, or None. Operational, never semantic.
 

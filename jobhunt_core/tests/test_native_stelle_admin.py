@@ -273,3 +273,19 @@ def test_a_transient_server_error_is_retried(monkeypatch):
 
     assert asyncio.run(run())["total"] == 1
     assert calls["n"] == 2
+
+
+def test_reaching_a_declared_budget_is_complete_but_not_exhaustive(monkeypatch):
+    """DT-148 E2: the budget the scope asked for is the whole job — but not
+    proof that the listing ended, so it never backs closing by absence (D7)."""
+    from jobhunt_core.harvest.providers import native_stelle_admin as module
+
+    monkeypatch.setattr(module, "PAGE_SIZE", 2)
+    result, requests = fetch(
+        {0: body([row(1), row(2)], total=10, offset=0)},
+        params={"max_pages": 1},
+        monkeypatch=monkeypatch,
+    )
+
+    assert [offset for offset, _limit in requests] == [0]
+    assert result.complete is True and result.exhaustive is False

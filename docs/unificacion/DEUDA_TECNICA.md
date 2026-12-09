@@ -2060,7 +2060,13 @@ marcando el barrido incompleto en todos. Y `native_jobgether.py` conserva su
 segundo caso de barrido parcial (`ProviderResponseError` en la página k>1), que
 no es un item ilegible.
 
-#### E2 · Tres semánticas de «llegué al tope de páginas» — BAJA
+#### E2 · Tres semánticas de «llegué al tope de páginas» — BAJA · ✅ 2026-12-09
+
+> **Cerrado con la regla CONTRARIA a la de «Pasos»:** `browser_headers.swept`
+> cuenta como completo llegar al tope **declarado o propio** (D7), no sólo al
+> declarado. Medido en producción: gastrojob y myscience llenan su tope interno
+> en cada barrido; la regla «sólo declarado» los dejaba parciales para siempre.
+> `exhaustive` sigue exigiendo el fin del listado.
 
 **Dónde.** myscience:391 y gastrojob:530 marcan `exhausted=True` al tocar el
 tope AUNQUE no se declaró `max_pages`; nav:217, irishjobs, financejobs,
@@ -2074,14 +2080,20 @@ budget: int) -> bool` = `exhausted or (MAX_PAGES_PARAM in params and pages >=
 budget)` y usarlo en los 11. Test en `test_harvest_provider.py` con los cuatro
 casos. Junto con E1.
 
-#### E3 · Precedencia del error en thehub (último gana) — BAJA
+#### E3 · Precedencia del error en thehub (último gana) — BAJA · ✅ 2026-12-09
+
+> Cerrado: `error = error or …`; además thehub escribía `budget_exhausted` en
+> `error` (A-04) y ya sale parcial sin fallo.
 
 **Dónde.** `native_thehub.py` (bucle de `fetch_new`: `error = "invalid_thehub_items"`,
 `error = type(exc).__name__` sobreescriben; el resto de proveedores usa `error =
 error or …`). Cambiar a `error = error or …` en los tres sitios; test: un
 `TimeoutError` en el detalle 2 no es tapado por un item inválido en el 3.
 
-#### E4 · `native_isp_workday` — el docstring promete lo contrario del código — BAJA
+#### E4 · `native_isp_workday` — el docstring promete lo contrario del código — BAJA · ✅ 2026-12-09
+
+> Cerrado: desde E1 el barrido ya no quedaba incompleto; lo que quedaba era la
+> fila ajena malformada contando en el ratio `invalid`. Ya no cuenta.
 
 **Dónde.** `:18-20` dice que el filtro de colegio va primero; `:283-287` valida
 el tipo de `locationsText` ANTES del filtro: una fila de OTRO colegio con

@@ -282,3 +282,28 @@ def test_a_pause_separates_the_two_sites(monkeypatch):
         {"max_pages": 1},
     )
     assert 0.02 in slept
+
+
+def test_a_time_cut_on_the_second_site_is_partial(monkeypatch):
+    """`pages` adds up BOTH sites: after the first site filled a declared budget
+    of 1, a time cut on the second must still be partial (regression of #80)."""
+    import time
+
+    from jobhunt_core.harvest.providers import native_irishjobs as module
+
+    monkeypatch.setattr(module, "PAGE_PAUSE_S", 0)
+    monkeypatch.setattr(module, "SWEEP_BUDGET_S", 0.05)
+    seen = []
+
+    def transport(request):
+        seen.append(request)
+        time.sleep(0.1)  # the first site spends the whole clock
+        return httpx.Response(200, json=page([ITEM]))
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+            return await IrishJobsProvider().fetch_new({"max_pages": 1}, None, http)
+
+    result = asyncio.run(run())
+    assert len(seen) == 1 and len(result.listings) == 1
+    assert result.complete is False and result.error is None
