@@ -33,29 +33,6 @@ const REMOTE_OPTIONS = [
   { value: "onsite", label: "Onsite" },
 ];
 
-// A20-05: los SEIS pesos del motor (job_matcher.DEFAULT_WEIGHTS). Faltaba
-// `language`: al guardar, el peso ausente cuenta como 0 y el factor idioma
-// desaparecía del matching del usuario sin que la pantalla lo mostrara.
-const WEIGHTS = [
-  { key: "embedding", label: "Skills match" },
-  { key: "llm", label: "AI rerank" },
-  { key: "salary", label: "Salary fit" },
-  { key: "location", label: "Location" },
-  { key: "recency", label: "Recency" },
-  { key: "language", label: "Language" },
-];
-
-// Copia de respaldo de los defaults del servidor, SOLO si la respuesta no los
-// trae (`default_score_weights`); el valor autoritativo viene del backend.
-const FALLBACK_WEIGHTS = {
-  embedding: 0.35,
-  salary: 0.15,
-  location: 0.1,
-  recency: 0.15,
-  llm: 0.15,
-  language: 0.1,
-};
-
 function SectionCard({ title, description, children }) {
   return (
     <Card padding="lg" className="space-y-4">
@@ -102,11 +79,6 @@ export default function ProfilePage() {
       salary_min: profile.salary_min ?? "",
       salary_max: profile.salary_max ?? "",
       remote_pref: profile.remote_pref || "any",
-      score_weights:
-        profile.score_weights ||
-        (profile.default_score_weights && Object.keys(profile.default_score_weights).length
-          ? profile.default_score_weights
-          : FALLBACK_WEIGHTS),
       watchlist_schools_enabled: profile.watchlist_schools_enabled ?? false,
     });
   }
@@ -144,15 +116,6 @@ export default function ProfilePage() {
     setForm((prev) => ({ ...prev, [field]: value }));
   }
 
-  function setWeight(key, value) {
-    const num = parseFloat(value);
-    if (Number.isNaN(num)) return;
-    setForm((prev) => ({
-      ...prev,
-      score_weights: { ...prev.score_weights, [key]: num },
-    }));
-  }
-
   function handleSave() {
     updateProfile.mutate({
       title: form.title || null,
@@ -161,7 +124,6 @@ export default function ProfilePage() {
       salary_min: form.salary_min ? Number(form.salary_min) : null,
       salary_max: form.salary_max ? Number(form.salary_max) : null,
       remote_pref: form.remote_pref,
-      score_weights: form.score_weights,
       watchlist_schools_enabled: form.watchlist_schools_enabled,
     });
   }
@@ -185,18 +147,12 @@ export default function ProfilePage() {
     });
   }
 
-  const weightsSum = Object.values(form.score_weights).reduce(
-    (a, b) => a + b,
-    0,
-  );
-  const weightsValid = Math.abs(weightsSum - 1.0) <= 0.02;
-
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
       <PageHeader
         eyebrow="Account"
         title="Profile"
-        description="Manage how SwissJob understands what you're looking for and how matches are scored."
+        description="Manage how SwissJob understands what you're looking for."
       />
 
       <div className="mt-6 space-y-5">
@@ -367,52 +323,6 @@ export default function ProfilePage() {
           </label>
         </SectionCard>
 
-        {/* Score weights */}
-        <SectionCard
-          title="Match scoring weights"
-          description="Fine-tune how the AI scores matches. Must sum to 1.00."
-        >
-          <div className="space-y-3">
-            {WEIGHTS.map(({ key, label }) => {
-              const v = form.score_weights[key] ?? 0;
-              return (
-                <div key={key} className="flex items-center gap-3">
-                  <span className="w-28 text-sm text-text-primary">{label}</span>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={v}
-                    onChange={(e) => setWeight(key, e.target.value)}
-                    className="flex-1 accent-ink"
-                    aria-label={`${label} weight`}
-                  />
-                  <span className="w-12 text-right text-sm font-medium tabular-nums text-text-primary">
-                    {v.toFixed(2)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div
-            className={cn(
-              "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium",
-              weightsValid
-                ? "border-success-border bg-success-light text-success"
-                : "border-error-border bg-error-light text-error",
-            )}
-          >
-            {weightsValid ? (
-              <CheckCircle2 className="h-4 w-4" />
-            ) : (
-              <AlertCircle className="h-4 w-4" />
-            )}
-            Total: {weightsSum.toFixed(2)}
-            {!weightsValid && " — must be ≈ 1.00"}
-          </div>
-        </SectionCard>
       </div>
 
       {/* Sticky save bar */}
@@ -440,7 +350,6 @@ export default function ProfilePage() {
             variant="primary"
             leftIcon={<Save className="h-4 w-4" />}
             loading={updateProfile.isPending}
-            disabled={!weightsValid}
             onClick={handleSave}
           >
             Save profile

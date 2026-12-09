@@ -29,7 +29,8 @@ class TestScheduler:
             assert "daily_digest" not in job_ids
             assert "resolve_pending_languages" in job_ids
             assert "watchlist_health" in job_ids
-            assert "watchlist_digest" in job_ids
+            # A-10: el digest leía `match_results`, sin escritor.
+            assert "watchlist_digest" not in job_ids
             assert "teacher_alert" in job_ids
             # DT-148 A3: `purgar_caducados` existía desde T9 y no la llamaba
             # nadie — `refresh_tokens` crecía una fila por rotación.
