@@ -141,7 +141,7 @@ services:
     container_name: swissjob-redis-core
     restart: unless-stopped
     environment:
-      - CORE_REDIS_PASSWORD=${CORE_REDIS_PASSWORD:-core_redis_dev}
+      - CORE_REDIS_PASSWORD=${CORE_REDIS_PASSWORD:?CORE_REDIS_PASSWORD es obligatorio (ver .env.example)}
     command:
       - sh
       - -c
@@ -189,9 +189,9 @@ services:
       # hallazgo: los escritores que hay que parar son los que allí arrancan solos.
       - ./docker-compose.qnap.yml:/app/docker-compose.qnap.yml:ro
     environment:
-      - CORE_DATABASE_URL=postgresql+asyncpg://jobhunt_core:${CORE_DB_PASSWORD:-jobhunt_core_dev}@postgres:5432/${POSTGRES_DB:-swissjobhunter}
+      - CORE_DATABASE_URL=postgresql+asyncpg://jobhunt_core:${CORE_DB_PASSWORD:?CORE_DB_PASSWORD es obligatorio (ver .env.example)}@postgres:5432/${POSTGRES_DB:-swissjobhunter}
       - CORE_ADMIN_DATABASE_URL=postgresql://${POSTGRES_USER:-swissjob}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-swissjobhunter}
-      - CORE_DB_PASSWORD=${CORE_DB_PASSWORD:-jobhunt_core_dev}
+      - CORE_DB_PASSWORD=${CORE_DB_PASSWORD:?CORE_DB_PASSWORD es obligatorio (ver .env.example)}
     networks:
       - default
       - core-net
@@ -213,9 +213,9 @@ services:
       # 8003: puerto dedicado del core (plan §21) — sin colisión con 8001/8002/5174/5435/6380.
       - "${HOST_BIND_IP:-127.0.0.1}:${HOST_CORE_API_PORT:-8003}:8000"
     environment:
-      - CORE_DATABASE_URL=postgresql+asyncpg://jobhunt_core:${CORE_DB_PASSWORD:-jobhunt_core_dev}@postgres:5432/${POSTGRES_DB:-swissjobhunter}
-      - CORE_BROKER_URL=redis://:${CORE_REDIS_PASSWORD:-core_redis_dev}@redis-core:6379/0
-      - CORE_RESULT_BACKEND=redis://:${CORE_REDIS_PASSWORD:-core_redis_dev}@redis-core:6379/1
+      - CORE_DATABASE_URL=postgresql+asyncpg://jobhunt_core:${CORE_DB_PASSWORD:?CORE_DB_PASSWORD es obligatorio (ver .env.example)}@postgres:5432/${POSTGRES_DB:-swissjobhunter}
+      - CORE_BROKER_URL=redis://:${CORE_REDIS_PASSWORD:?CORE_REDIS_PASSWORD es obligatorio (ver .env.example)}@redis-core:6379/0
+      - CORE_RESULT_BACKEND=redis://:${CORE_REDIS_PASSWORD:?CORE_REDIS_PASSWORD es obligatorio (ver .env.example)}@redis-core:6379/1
       - CORE_JSEARCH_RAPIDAPI_KEY=${CORE_JSEARCH_RAPIDAPI_KEY:-}
     healthcheck:
       # /v1/ready, no un health estático: comprueba que la BD responde Y que su
@@ -258,9 +258,9 @@ services:
     command: celery -A jobhunt_core.celery_app worker -l info -Q core.default,core.harvest,core.embedding,core.matching,core.notifications --concurrency=2 -B -s /tmp/celerybeat-schedule
     restart: unless-stopped
     environment:
-      - CORE_DATABASE_URL=postgresql+asyncpg://jobhunt_core:${CORE_DB_PASSWORD:-jobhunt_core_dev}@postgres:5432/${POSTGRES_DB:-swissjobhunter}
-      - CORE_BROKER_URL=redis://:${CORE_REDIS_PASSWORD:-core_redis_dev}@redis-core:6379/0
-      - CORE_RESULT_BACKEND=redis://:${CORE_REDIS_PASSWORD:-core_redis_dev}@redis-core:6379/1
+      - CORE_DATABASE_URL=postgresql+asyncpg://jobhunt_core:${CORE_DB_PASSWORD:?CORE_DB_PASSWORD es obligatorio (ver .env.example)}@postgres:5432/${POSTGRES_DB:-swissjobhunter}
+      - CORE_BROKER_URL=redis://:${CORE_REDIS_PASSWORD:?CORE_REDIS_PASSWORD es obligatorio (ver .env.example)}@redis-core:6379/0
+      - CORE_RESULT_BACKEND=redis://:${CORE_REDIS_PASSWORD:?CORE_REDIS_PASSWORD es obligatorio (ver .env.example)}@redis-core:6379/1
       - CORE_ADZUNA_APP_ID=${CORE_ADZUNA_APP_ID:-}
       - CORE_ADZUNA_APP_KEY=${CORE_ADZUNA_APP_KEY:-}
       - CORE_JSEARCH_RAPIDAPI_KEY=${CORE_JSEARCH_RAPIDAPI_KEY:-}

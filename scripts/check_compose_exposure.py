@@ -51,28 +51,17 @@ DEFAULTS_SENSIBLES = re.compile(
     r":-(?P<valor>[^}]+)\}"
 )
 
-# Los dos defaults que YA existían cuando se escribió la comprobación por forma,
-# congelados por NOMBRE. Es un ratchet, no una amnistía: cualquier clave
-# sensible con default que NO esté en esta lista falla, así que no puede
-# colarse una nueva.
-#
-# Por qué no se quitan ya: son las contraseñas del postgres y del redis DEL
-# NÚCLEO en el compose de DESARROLLO, y no están en el `.env` de la máquina de
-# desarrollo —sólo en `.env.example`—, de modo que exigirlas con `${VAR:?}`
-# rompería `docker compose up` hasta que alguien añada dos líneas a su `.env`.
-# Eso es una decisión del propietario y va en la misma ventana que A-61, A-16 y
-# A-25 (ver el ledger).
+# Defaults sensibles tolerados, por NOMBRE. Es un ratchet, no una amnistía:
+# cualquier clave sensible con default que NO esté aquí falla, así que no puede
+# colarse una nueva. Vacía desde el 2026-12-09: los dos que congelaba
+# (`CORE_DB_PASSWORD` y `CORE_REDIS_PASSWORD` del compose de desarrollo) pasaron a
+# `${VAR:?}` y viven en el `.env` (A-66).
 #
 # OJO, y es la lección de A-70, que está en esta misma auditoría: esta lista es
 # EXPLÍCITA, con los nombres escritos. Si fuera derivada del estado actual
 # —`ratchet.get(clave, valor_de_hoy)`— se desactivaría sola, que es justo el
 # defecto que A-70 describe.
-DEFAULTS_SENSIBLES_TOLERADOS = frozenset(
-    {
-        ("docker-compose.yml", "CORE_DB_PASSWORD"),
-        ("docker-compose.yml", "CORE_REDIS_PASSWORD"),
-    }
-)
+DEFAULTS_SENSIBLES_TOLERADOS: frozenset[tuple[str, str]] = frozenset()
 
 
 def _modelo_resuelto(fichero: str) -> dict:
@@ -87,6 +76,8 @@ def _modelo_resuelto(fichero: str) -> dict:
     entorno_de_relleno = {
         "POSTGRES_PASSWORD": "comprobacion",
         "REDIS_PASSWORD": "comprobacion",
+        "CORE_DB_PASSWORD": "comprobacion",
+        "CORE_REDIS_PASSWORD": "comprobacion",
     }
     import os
 
