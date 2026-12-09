@@ -561,3 +561,13 @@ Tomadas por el propietario sobre `docs/PLAN_ACCION_EFICIENCIA_2026-11-26.md`, fa
 | **`PermanentDeliveryError`**: un 4xx distinto de 408 y 429 muere en el primer intento | Reintentar ocho veces un rechazo permanente no lo arregla |
 | **Los receptores ignoran campos desconocidos** | Permite añadir campos al contrato sin ordenar despliegues. Un campo conocido roto sigue dando 422 |
 | **El núcleo no emite a un destino los tipos que no consume** (`delivery.CONSUMED_TYPES`) | Portfolio guardaba eventos que nada leía. Si empieza a consumirlos, hay que darlos de alta ahí |
+
+## §P. Decisiones del 2026-12-09
+
+Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
+
+| Decisión o cota | Por qué |
+|---|---|
+| **El borrado GDPR en las copias de seguridad se cumple por caducidad, no por certificación**: un sujeto borrado desaparece de todas las copias como mucho a los 7 días | La copia diaria (`nas_backup_daily.sh`, cron 02:20) retiene 7 días y lo verifica cada noche (`BACKUP_OK`); certificar el borrado copia a copia exigiría reescribir archivos cerrados. `backup_erasure=not_confirmed` sigue visible en el recibo durante esa ventana, como pide `BORRADO_COORDINADO_E13.md` |
+| **El teléfono se publica** en `/cv/json-resume`, `/cv/html` y `/cv/pdf` de Portfolio | Decisión del propietario: es un dato de contacto profesional que quiere visible |
+| **`financejobs` no cierra por ausencia** | Su scope lleva `max_pages: 10` y nunca llega a la página vacía; ver la fila de §O |
