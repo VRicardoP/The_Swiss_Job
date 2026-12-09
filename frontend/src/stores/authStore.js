@@ -12,9 +12,22 @@ function almacen() {
   return typeof localStorage !== "undefined" ? localStorage : null;
 }
 
+// A-53: un token sólo es válido si es una cadena no vacía. `localStorage`
+// convierte `undefined` en la cadena "undefined", que es truthy: guardarla daba
+// la sesión por buena y mandaba `Bearer undefined` para siempre. Se rechaza al
+// guardar y se ignora al leer (por si ya quedó persistida).
+function esToken(valor) {
+  return typeof valor === "string" && valor !== "" && valor !== "undefined" && valor !== "null";
+}
+
+function leerToken(clave) {
+  const valor = almacen()?.getItem(clave) ?? null;
+  return esToken(valor) ? valor : null;
+}
+
 const useAuthStore = create((set) => ({
-  token: almacen()?.getItem(TOKEN_KEY) ?? null,
-  refreshToken: almacen()?.getItem(REFRESH_KEY) ?? null,
+  token: leerToken(TOKEN_KEY),
+  refreshToken: leerToken(REFRESH_KEY),
   user: null,
   hydrated: false,
 
@@ -36,12 +49,15 @@ const useAuthStore = create((set) => ({
     const s = almacen();
     if (!s) return;
     set({
-      token: s.getItem(TOKEN_KEY) ?? null,
-      refreshToken: s.getItem(REFRESH_KEY) ?? null,
+      token: leerToken(TOKEN_KEY),
+      refreshToken: leerToken(REFRESH_KEY),
     });
   },
 
   setAuth(token, refreshToken, user = null) {
+    if (!esToken(token) || !esToken(refreshToken)) {
+      throw new Error("setAuth: respuesta de autenticación sin tokens");
+    }
     almacen()?.setItem(TOKEN_KEY, token);
     almacen()?.setItem(REFRESH_KEY, refreshToken);
     set({ token, refreshToken, user });
