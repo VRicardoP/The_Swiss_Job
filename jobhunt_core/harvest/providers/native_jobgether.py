@@ -204,7 +204,8 @@ async def _sweep(http, query, budget):
     for page in range(1, budget + 1):
         remaining = SWEEP_BUDGET_S - (time.monotonic() - started)
         if remaining <= 0:
-            error = "time_budget"
+            # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente:
+            # sale sin `exhausted` y sin `error` (contrato en harvest/types.py).
             break
         try:
             rows, exhausted = await _page(http, query, page, min(25, remaining))
@@ -278,9 +279,8 @@ class JobgetherProvider(BaseProvider):
         # DT-148 E1: un item ilegible NO congela `last_complete_at` ni suma
         # un fallo consecutivo. El recuento viaja en el cursor y
         # `harvest/health.py` alerta por PROPORCIÓN de ilegibles.
-        if not exhausted and MAX_PAGES_PARAM not in params:
-            # Undeclared: hitting the internal safety cap is still partial.
-            error = error or "page_budget"
+        # Undeclared: hitting the internal safety cap is still partial — but
+        # not a failure (A-04): `exhausted` stays False and `error` None.
         exhausted = exhausted or (MAX_PAGES_PARAM in params and pages >= budget)
         return FetchResult(
             tuple(listings),

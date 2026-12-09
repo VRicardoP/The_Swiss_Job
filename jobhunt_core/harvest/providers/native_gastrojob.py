@@ -494,13 +494,15 @@ class GastrojobProvider(BaseProvider):
         by_identity: dict[str, dict] = {}
         pages = seen = 0
         error, exhausted = None, False
+        # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente.
+        cut_short = None
         first_failure = None
         loop = asyncio.get_running_loop()
         started = loop.time()
 
         for page in range(1, budget + 1):
             if loop.time() - started >= SWEEP_BUDGET_S:
-                error = error or "time_budget"
+                cut_short = cut_short or "time_budget"
                 break
             if pages:
                 await _pause(PAGE_PAUSE_S)
@@ -539,10 +541,10 @@ class GastrojobProvider(BaseProvider):
         details = 0
         for stub in by_identity.values():
             if details >= MAX_DETAIL_FETCHES:
-                error = error or "detail_budget"
+                cut_short = cut_short or "detail_budget"
                 break
             if loop.time() - started >= SWEEP_BUDGET_S:
-                error = error or "time_budget"
+                cut_short = cut_short or "time_budget"
                 break
             await _pause(PAGE_PAUSE_S)
             details += 1
@@ -577,7 +579,7 @@ class GastrojobProvider(BaseProvider):
                 "details_fetched": details,
             },
             pages_fetched=pages,
-            complete=exhausted and error is None,
+            complete=exhausted and error is None and cut_short is None,
             error=error,
             # El barrido lo cortó `first_failure`: si fue un 403/429/503 del
             # portal, cuenta como bloqueo (DT-148 A2).
