@@ -258,7 +258,8 @@ async def document_health():
 async def feedback_health():
     return {
         "writes": "frozen" if settings.FEEDBACK_WRITES_FROZEN else "enabled",
-        "writer": "core" if settings.CORE_FEEDBACK_ENABLED else "local",
+        # A-21: el core es el unico escritor; se conserva el campo por contrato.
+        "writer": "core",
     }
 
 

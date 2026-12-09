@@ -298,7 +298,7 @@ async def test_un_descuadre_entre_total_y_recorrido_se_registra(caplog):
 async def test_una_escritura_de_feedback_invalida_el_recorrido_cacheado(
     db_session, monkeypatch
 ):
-    """Con CORE_FEEDBACK_ENABLED el `state.feedback` viaja en el payload
+    """El `state.feedback` del core viaja en el payload
     cacheado. Tras un ACK del core ese payload ya no describe lo que el core
     sirve: la entrada del perfil debe desaparecer."""
     import json

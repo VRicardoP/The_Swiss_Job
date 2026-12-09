@@ -4,11 +4,6 @@ from types import SimpleNamespace
 from datetime import datetime
 import uuid
 
-from sqlalchemy import select
-
-from config import settings
-from models.job import Job
-from models.match_result import MatchResult
 from services.matching.identity import resolve_core_profile_id
 from .http_client import SchoolClient
 from .port import CoreUnavailableError
@@ -26,24 +21,15 @@ class CoreWatchlist:
         return pid
 
     async def get_match(self, user_id, job_hash):
-        job = None
-        if not settings.CORE_FEEDBACK_ENABLED:
-            job = (
-                await self._db.execute(select(Job).where(Job.hash == job_hash))
-            ).scalar_one_or_none()
         pid = await self._profile(user_id)
         rows = await self._client.states(pid, job_hash)
-        if job is None and not rows:
+        if not rows:
             job = await self._job_from_native_observation(job_hash)
             if job is None:
                 return None
-        elif job is None:
-            job = await self._job_from_state(rows[0])
-        if rows:
-            match = self._match_from_row(rows[0])
-        else:
-            match = await self._match_detected(user_id, job_hash, job)
-        return match, job
+            return self._match_detected(job), job
+        job = await self._job_from_state(rows[0])
+        return self._match_from_row(rows[0]), job
 
     async def _monitor(self, monitor_id):
         return next(
@@ -137,23 +123,14 @@ class CoreWatchlist:
             created_at=created_at,
         )
 
-    async def _match_detected(self, user_id, job_hash, job):
+    @staticmethod
+    def _match_detected(job):
         """Sin estado en el core: la candidatura está «detectada», con la fecha
-        del match local si existe (modo legacy) o la de detección de la oferta."""
-        local = None
-        if not settings.CORE_FEEDBACK_ENABLED:
-            local = (
-                await self._db.execute(
-                    select(MatchResult).where(
-                        MatchResult.user_id == user_id,
-                        MatchResult.job_hash == job_hash,
-                    )
-                )
-            ).scalar_one_or_none()
+        de detección de la oferta."""
         return SimpleNamespace(
             application_status="detected",
             draft_letter=None,
-            created_at=local.created_at if local else job.first_seen_at,
+            created_at=job.first_seen_at,
         )
 
     async def _write(self, user_id, job_hash, changes):

@@ -18,7 +18,6 @@ async def prepare(client, db, monkeypatch, response):
     headers, uid = await _auth(client)
     pid = uuid.uuid4()
     await set_profile_link(db, uid, pid)
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     monkeypatch.setattr(settings, "CORE_CONSUMER_KEY", "test-key")
     calls = []
 
