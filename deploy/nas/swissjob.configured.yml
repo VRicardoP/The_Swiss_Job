@@ -183,7 +183,7 @@ services:
         soft: 65535
         hard: 65535
   frontend:
-    image: swissjob-frontend:point5-9fa5fe4
+    image: swissjob-frontend:point5-5390a8f
     mem_limit: 128m
     container_name: swissjob-frontend
     environment:
