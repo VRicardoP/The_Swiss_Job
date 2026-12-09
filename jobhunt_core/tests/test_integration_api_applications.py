@@ -750,7 +750,7 @@ def test_patch_status_change_event_revision_and_412(db):
 
     stale = tia._api(
         factory,
-        f"/v1/applications/{aid}",
+        f"/v1/applications/{aid}?profile={pid}",
         token=token,
         method="PATCH",
         headers={"If-Match": '"deadbeef"'},
@@ -761,7 +761,7 @@ def test_patch_status_change_event_revision_and_412(db):
 
     ok = tia._api(
         factory,
-        f"/v1/applications/{aid}",
+        f"/v1/applications/{aid}?profile={pid}",
         token=token,
         method="PATCH",
         headers={"If-Match": etag},
@@ -800,7 +800,7 @@ def test_patch_promotes_pure_bookmark_idempotent(db):
 
     r1 = tia._api(
         factory,
-        f"/v1/applications/{vid}",
+        f"/v1/applications/{vid}?profile={pid}",
         token=token,
         method="PATCH",
         json_body={"status": "applied"},
@@ -821,7 +821,7 @@ def test_patch_promotes_pure_bookmark_idempotent(db):
     # Reintento con el MISMO identificador-bookmark: redirige a la application.
     r2 = tia._api(
         factory,
-        f"/v1/applications/{vid}",
+        f"/v1/applications/{vid}?profile={pid}",
         token=token,
         method="PATCH",
         json_body={"notes": "seguimiento"},
@@ -854,7 +854,9 @@ def test_delete_dual_application_and_pure_bookmark(db):
     ).json()["id"]
     _set_saved(factory, pid, v_bm, notes="conservada")
 
-    r = tia._api(factory, f"/v1/applications/{aid}", token=token, method="DELETE")
+    r = tia._api(
+        factory, f"/v1/applications/{aid}?profile={pid}", token=token, method="DELETE"
+    )
     assert r.status_code == 204
     assert (
         _rows(factory, "SELECT id FROM applications WHERE id = :a", a=uuid.UUID(aid))
@@ -869,7 +871,9 @@ def test_delete_dual_application_and_pure_bookmark(db):
         == []
     )
 
-    r = tia._api(factory, f"/v1/applications/{v_bm}", token=token, method="DELETE")
+    r = tia._api(
+        factory, f"/v1/applications/{v_bm}?profile={pid}", token=token, method="DELETE"
+    )
     assert r.status_code == 204
     pvs = _rows(
         factory,
@@ -880,7 +884,9 @@ def test_delete_dual_application_and_pure_bookmark(db):
     )
     assert pvs[0].saved_at is None and pvs[0].notes == "conservada"
 
-    gone = tia._api(factory, f"/v1/applications/{v_bm}", token=token, method="DELETE")
+    gone = tia._api(
+        factory, f"/v1/applications/{v_bm}?profile={pid}", token=token, method="DELETE"
+    )
     assert gone.status_code == 404
 
 
@@ -910,7 +916,9 @@ def test_delete_application_creada_por_defecto_no_resucita_como_bookmark(db):
     assert created_app["status"] == "saved"
     aid = created_app["id"]
 
-    r = tia._api(factory, f"/v1/applications/{aid}", token=token, method="DELETE")
+    r = tia._api(
+        factory, f"/v1/applications/{aid}?profile={pid}", token=token, method="DELETE"
+    )
     assert r.status_code == 204
 
     feed = tia._api(factory, f"/v1/applications?profile={pid}", token=token).json()[
@@ -927,7 +935,9 @@ def test_delete_application_creada_por_defecto_no_resucita_como_bookmark(db):
     assert pvs == [] or pvs[0].saved_at is None
     # Y el borrado es idempotente en su propia identidad: 404, no un item
     # resucitado con otra.
-    again = tia._api(factory, f"/v1/applications/{aid}", token=token, method="DELETE")
+    again = tia._api(
+        factory, f"/v1/applications/{aid}?profile={pid}", token=token, method="DELETE"
+    )
     assert again.status_code == 404
 
 
@@ -1125,13 +1135,18 @@ def test_cross_tenant_404_and_missing_scope_403(db):
     assert r.status_code == 404
     r = tia._api(
         factory,
-        f"/v1/applications/{aid}",
+        f"/v1/applications/{aid}?profile={pid}",
         token=intruder,
         method="PATCH",
         json_body={"status": "applied"},
     )
     assert r.status_code == 404
-    r = tia._api(factory, f"/v1/applications/{vid}", token=intruder, method="DELETE")
+    r = tia._api(
+        factory,
+        f"/v1/applications/{vid}?profile={pid}",
+        token=intruder,
+        method="DELETE",
+    )
     assert r.status_code == 404
 
     _c, _k, reader = tia._issue(
@@ -1375,3 +1390,32 @@ def test_patch_and_delete_honour_profile_scope(db):
         factory, f"/v1/applications/{aid}?profile={pid}", token=token, method="DELETE"
     )
     assert r.status_code == 204
+
+
+def test_write_without_profile_is_rejected(db):
+    """A-30: PATCH y DELETE sin `profile` → 400, sin tocar la candidatura.
+
+    Antes el parámetro era opcional y, sin él, la escritura caía sobre el perfil
+    dueño del item: con una credencial compartida por varios usuarios eso no
+    aislaba a uno de otro."""
+    factory, created = db
+    token, _tenant, pid, vacs = _seed(factory, created)
+    vid, _ = vacs[0]
+    aid = _post_app(
+        factory,
+        token,
+        {"profile_id": str(pid), "vacancy_id": str(vid), "title": "T"},
+    ).json()["id"]
+
+    patch = tia._api(
+        factory,
+        f"/v1/applications/{aid}",
+        token=token,
+        method="PATCH",
+        json_body={"status": "applied"},
+    )
+    delete = tia._api(factory, f"/v1/applications/{aid}", token=token, method="DELETE")
+
+    assert (patch.status_code, delete.status_code) == (400, 400)
+    listed = tia._api(factory, f"/v1/applications?profile={pid}", token=token)
+    assert [i["status"] for i in listed.json()["items"]] == ["saved"]
