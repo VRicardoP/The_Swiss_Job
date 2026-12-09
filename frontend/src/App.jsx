@@ -61,8 +61,9 @@ function App() {
         <ErrorBoundary key={location.pathname}>
         <Suspense fallback={<PageLoader />}>
           <Routes>
-            <Route path="/" element={<SearchPage />} />
-            <Route path="/job/:hash" element={<JobDetailPage />} />
+            {/* A-51: el catálogo exige sesión en el BFF; sin ella, al login. */}
+            <Route path="/" element={<ProtectedRoute><SearchPage /></ProtectedRoute>} />
+            <Route path="/job/:hash" element={<ProtectedRoute><JobDetailPage /></ProtectedRoute>} />
             <Route path="/documents" element={<ProtectedRoute><DocumentsPage /></ProtectedRoute>} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />

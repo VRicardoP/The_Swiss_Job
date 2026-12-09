@@ -29,6 +29,12 @@ DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 #    biblioteca C— dentro del proceso que tiene la sesión de BD y la SECRET_KEY
 #    en memoria.
 #
+# yagni: el parseo sigue DENTRO del proceso del BFF. Firma, cota de lo
+# descomprimido y tope de páginas cierran lo medido; sin aislamiento, un fallo
+# de MuPDF ante un PDF hostil seguiría afectando al worker. Techo: dos usuarios,
+# ambos autenticados. Vía de mejora si se abre el registro: parsear en un
+# subproceso con RLIMIT_AS y RLIMIT_CPU (A-18, segunda mitad).
+#
 # Las dos guardas viven aquí, en `extract_text`, porque es el cuello único por
 # el que pasan los dos formatos: cualquier llamador futuro queda cubierto sin
 # acordarse de nada.

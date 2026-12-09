@@ -1,7 +1,10 @@
-"""Anonymous Core catalog endpoints for search and detail.
+"""Core catalog endpoints for search and detail.
 
 The router owns HTTP validation; the fixed Core adapter owns catalog access.
-The catalog stays public by product design, while user data remains authenticated.
+
+A-51 (decisión del propietario, 2026-12-09): el catálogo exige sesión. Era
+anónimo por diseño, pero cada petición gasta la credencial del core y un
+cliente sin cuenta podía recorrerlo entero a 100 filas por petición.
 
 DT-148 A11: los agregados (`/stats`, `/sources`) se retiraron. El /v1 no los
 expone, así que devolvían 501 SIEMPRE: el desplegable de fuentes del buscador
@@ -13,6 +16,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.security import get_current_user
 from database import get_db
 from schemas.job import JobResponse, JobSearchResponse
 from services.catalog import (
@@ -25,7 +29,11 @@ from services.catalog import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
+router = APIRouter(
+    prefix="/api/v1/jobs",
+    tags=["jobs"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 def _catalog_http_error(exc: CatalogError) -> HTTPException:
