@@ -23,6 +23,7 @@ from jobhunt_core.harvest.providers.rss_text import extract_job_skills, strip_ht
 from jobhunt_core.harvest.providers.browser_headers import (
     BROWSER_HEADERS,
     MAX_PAGES_PARAM,
+    swept,
     page_budget,
 )
 from jobhunt_core.harvest.types import FetchResult, RawListing
@@ -221,12 +222,12 @@ class NavProvider(BaseProvider):
         # DT-148 E1: un item ilegible NO congela `last_complete_at` ni suma
         # un fallo consecutivo. El recuento viaja en el cursor y
         # `harvest/health.py` alerta por PROPORCIÓN de ilegibles.
-        swept = exhausted or (MAX_PAGES_PARAM in params and pages >= budget)
+        done = swept(exhausted, pages, budget)
         return FetchResult(
             tuple(listings),
             {"items_seen": offset, "pages": pages, "invalid": invalid},
             pages_fetched=pages,
-            complete=swept and error is None,
+            complete=done and error is None,
             error=error,
             blocked_with=blocked_with,
         )

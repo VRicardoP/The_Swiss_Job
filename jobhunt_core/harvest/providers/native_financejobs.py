@@ -33,6 +33,7 @@ from jobhunt_core.harvest.provider import (
 from jobhunt_core.harvest.providers.browser_headers import (
     BROWSER_HEADERS,
     MAX_PAGES_PARAM,
+    swept,
     page_budget,
 )
 from jobhunt_core.harvest.providers.next_data import next_data
@@ -212,7 +213,7 @@ class FinancejobsProvider(BaseProvider):
         # D7: sólo la página vacía prueba el fin del listado; agotar un
         # presupuesto declarado es completo pero NO exhaustivo.
         swept_all = exhausted and error is None
-        exhausted = exhausted or (MAX_PAGES_PARAM in params and pages >= budget)
+        exhausted = swept(exhausted, pages, budget)
         return FetchResult(
             tuple(listings),
             {"pages": pages, "items_seen": seen, "invalid": invalid},

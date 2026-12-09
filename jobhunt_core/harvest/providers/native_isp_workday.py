@@ -281,9 +281,12 @@ class ISPWorkdayProvider(BaseProvider):
                 parseable += 1
                 location_text = posting.get("locationsText")
                 if location_text is not None and not isinstance(location_text, str):
-                    # A degenerate item degrades THAT item, never the page.
-                    degraded += 1
-                    logger.warning("%s: locationsText is not a string", SOURCE_NAME)
+                    # A degenerate item degrades THAT item, never the page —
+                    # and only if it is OURS (E4): another school's malformed
+                    # row must not count in the invalid ratio `health` watches.
+                    if SCHOOL_FILTER in str(location_text).lower():
+                        degraded += 1
+                        logger.warning("%s: locationsText is not a string", SOURCE_NAME)
                     continue
                 # The school filter comes FIRST: the tenant is shared, and
                 # validating other schools' rows would switch off a healthy

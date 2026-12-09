@@ -183,11 +183,21 @@ def test_a_bad_path_degrades_only_that_item_and_is_counted(monkeypatch):
 
 
 def test_a_degenerate_locations_field_does_not_take_the_batch_down(monkeypatch):
-    rows = [posting(1), posting(2, location=["a list"]), {"nope": 1}]
+    rows = [posting(1), posting(2, location=["Mosaic, Geneva"]), {"nope": 1}]
     result, _requests = fetch({0: body(rows)}, monkeypatch=monkeypatch)
 
     assert len(result.listings) == 1
     assert result.next_cursor["invalid"] == 1
+
+
+def test_another_schools_malformed_row_is_not_ours_to_count(monkeypatch):
+    """E4: the tenant is shared; a foreign row must not feed `health`'s ratio."""
+    rows = [posting(1), posting(2, location=["Other School, Zurich"])]
+    result, _requests = fetch({0: body(rows)}, monkeypatch=monkeypatch)
+
+    assert len(result.listings) == 1
+    assert result.next_cursor["invalid"] == 0
+    assert result.complete and result.error is None
 
 
 def test_a_degenerate_bulletfields_still_emits_the_offer(monkeypatch):

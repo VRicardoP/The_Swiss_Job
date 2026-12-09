@@ -98,15 +98,32 @@ def test_declared_budget_is_swept_completely_and_only_that_far(
     assert result.error is None
 
 
-def test_undeclared_budget_keeps_reporting_the_safety_cap_as_partial(monkeypatch):
+def test_the_undeclared_safety_cap_is_complete_too(monkeypatch):
     monkeypatch.setattr(
         "jobhunt_core.harvest.providers.native_jobgether.PAGE_PAUSE_S", 0
     )
     monkeypatch.setattr("jobhunt_core.harvest.providers.native_jobgether.MAX_PAGES", 2)
     result, _ = _run(JobgetherProvider(), {}, _jobgether_page)
-    # "There was more and we chose not to read it" is still PARTIAL, but since
-    # A-04 it is not a failure of the source: `error` is reserved for that.
-    assert result.complete is False and result.error is None
+    # DT-148 E2: the provider's own cap is a budget like a declared one, so
+    # reaching it is COMPLETE (never `exhaustive`). Measured 2026-12-09:
+    # gastrojob and myscience fill their cap every sweep.
+    assert result.complete is True and result.error is None
+    assert result.exhaustive is False
+
+
+@pytest.mark.parametrize(
+    ("exhausted", "pages", "budget", "expected"),
+    [
+        (True, 1, 3, True),  # the listing ran out
+        (False, 3, 3, True),  # the budget was reached
+        (False, 2, 3, False),  # cut short before either
+        (True, 3, 3, True),
+    ],
+)
+def test_swept_is_one_rule(exhausted, pages, budget, expected):
+    from jobhunt_core.harvest.providers.browser_headers import swept
+
+    assert swept(exhausted, pages, budget) is expected
 
 
 @pytest.mark.parametrize(
