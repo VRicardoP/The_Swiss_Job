@@ -2,7 +2,8 @@
 # Sirve estáticos + hace proxy de /api hacia el backend.
 
 # ── Stage 1: build ────────────────────────────────────────────────────────
-FROM node:24-alpine AS builder
+# A-72: bases fijadas por digest; para subirlas, `docker buildx imagetools inspect <imagen>`.
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS builder
 
 WORKDIR /app
 
@@ -13,7 +14,7 @@ COPY . .
 RUN npm run build
 
 # ── Stage 2: runtime ──────────────────────────────────────────────────────
-FROM nginx:1.27-alpine
+FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
 
 # El entrypoint oficial expande solo variables de entorno, no $host/$uri de nginx.
 ENV SWISSJOB_BACKEND_HOST=swissjob-backend
