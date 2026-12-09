@@ -326,7 +326,7 @@ solape que lleva más de 7 d sin cerrar.
   aplicación) y también llevan tiempo sin salir. El cron del QTS SÍ ejecuta el
   supervisor (`ultimo_run` avanza cada 5 min); estado y registro en
   `/share/homes/Ricardo/swissjob-supervisor/supervisor/`.
-- **CI**: job `core-test` (postgres-core con wal2json construido desde
+- **CI**: job `core-test` (postgres-core con pgvector construido desde
   `docker/postgres-core`, `CREATE EXTENSION vector`, bootstrap con
   `jobhunt_core.migrate`, suite completa). `jobhunt_core/requirements.txt` se fijó
   a las versiones de la imagen: en limpio, `sqlalchemy>=2.0,<3` traía la 2.1 y su

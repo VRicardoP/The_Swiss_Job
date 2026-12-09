@@ -14,7 +14,7 @@ services:
       - redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 60s  # A-77: mismo valor que la copia desplegada (A19-25)
       timeout: 5s
       retries: 5
     networks:
@@ -81,7 +81,7 @@ services:
       - redis-core-data:/data
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$CORE_REDIS_PASSWORD\" ping | grep -q PONG"]
-      interval: 5s
+      interval: 60s  # A-77: mismo valor que la copia desplegada (A19-25)
       timeout: 5s
       retries: 5
     networks:

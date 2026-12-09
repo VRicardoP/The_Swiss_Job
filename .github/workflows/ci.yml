@@ -196,7 +196,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Postgres del nucleo (pgvector + wal2json) y redis
+      - name: Postgres del nucleo (pgvector) y redis
         run: |
           docker build -t swissjob-postgres-core:pg16 docker/postgres-core
           docker run -d --name pgcore -p 5432:5432 \
