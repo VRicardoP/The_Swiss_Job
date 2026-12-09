@@ -10,14 +10,14 @@ import os
 from pathlib import Path
 
 import sqlalchemy as sa
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from jobhunt_core import UNKNOWN_RELEASE, __release_sha__, __version__
-from jobhunt_core.api.deps import ApiError
+from jobhunt_core.api.deps import ApiError, Principal, get_principal
 from jobhunt_core.api.v1 import router as v1_router
 from jobhunt_core.api.v1_applications import router as applications_router
 from jobhunt_core.api.v1_saved_searches import router as saved_searches_router
@@ -35,11 +35,14 @@ from jobhunt_core.api.v1_jsearch import router as jsearch_router
 
 logger = logging.getLogger(__name__)
 
+# A-50: el contrato se sirve con la MISMA credencial de consumer que el resto
+# de /v1 (cualquier scope). Swagger UI se retira: su navegador pide el esquema
+# sin Bearer, así que con el esquema protegido no podría cargarlo.
 app = FastAPI(
     title="jobhunt-core",
     version=__version__,
-    docs_url="/v1/docs",
-    openapi_url="/v1/openapi.json",
+    docs_url=None,
+    openapi_url=None,
 )
 app.include_router(v1_router)
 # C-4: escrituras de candidaturas/bookmarks y búsquedas guardadas.
@@ -153,6 +156,11 @@ def _openapi_with_contract_errors():
 
 
 app.openapi = _openapi_with_contract_errors
+
+
+@app.get("/v1/openapi.json", include_in_schema=False)
+async def openapi_json(_principal: Principal = Depends(get_principal)) -> JSONResponse:
+    return JSONResponse(app.openapi())
 
 
 # Perfil de DESARROLLO: `docker-compose.dev.yml` monta ./jobhunt_core como
