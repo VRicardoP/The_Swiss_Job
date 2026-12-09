@@ -502,3 +502,35 @@ describe("toda petición tiene techo (A-26)", () => {
   });
 
 });
+
+describe("setAuth no guarda tokens inválidos (A-53)", () => {
+  // Sin DOM en el arnés (A-69): almacén simulado, como en el bloque de A-12.
+  function almacen(inicial = {}) {
+    const datos = { ...inicial };
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => (k in datos ? datos[k] : null),
+      setItem: (k, v) => {
+        datos[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete datos[k];
+      },
+    });
+    return datos;
+  }
+
+  it("rechaza un access token ausente sin tocar el almacén", () => {
+    const datos = almacen();
+    expect(() =>
+      useAuthStore.getState().setAuth(undefined, "rt-1", { id: "u1" }),
+    ).toThrow();
+    expect(datos.swissjob_token).toBeUndefined();
+  });
+
+  it("ignora la cadena \"undefined\" que ya hubiera quedado persistida", () => {
+    almacen({ swissjob_token: "undefined", swissjob_refresh_token: "rt-1" });
+    useAuthStore.getState().sincronizarDesdeAlmacen();
+    expect(useAuthStore.getState().token).toBeNull();
+    expect(useAuthStore.getState().refreshToken).toBe("rt-1");
+  });
+});
