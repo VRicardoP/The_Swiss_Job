@@ -184,8 +184,6 @@ class IrishJobsProvider(BaseProvider):
                         by_identity.setdefault(listing.external_id, listing)
                 if page < budget:
                     await asyncio.sleep(PAGE_PAUSE_S)
-                else:
-                    exhausted = False
             if site != SITES[-1][0]:
                 await asyncio.sleep(PAGE_PAUSE_S * 2)
         listings = tuple(by_identity.values())
@@ -198,7 +196,9 @@ class IrishJobsProvider(BaseProvider):
         # DT-148 E1: un item ilegible NO congela `last_complete_at` ni suma
         # un fallo consecutivo. El recuento viaja en el cursor y
         # `harvest/health.py` alerta por PROPORCIÓN de ilegibles.
-        exhausted = exhausted or (MAX_PAGES_PARAM in params and pages >= budget)
+        # `pages` suma los DOS sitios: no sirve para `swept`. Llegar al tope de
+        # un sitio ya es barrido hecho (DT-148 E2); sólo un corte por tiempo
+        # (A-04) o un fallo dejan `exhausted` en False.
         return FetchResult(
             listings,
             {"pages": pages, "items_seen": seen, "invalid": invalid},

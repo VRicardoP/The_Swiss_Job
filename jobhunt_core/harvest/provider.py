@@ -83,7 +83,9 @@ def blocking_status(exc: BaseException | None) -> int | None:
             # 200 con desafío: no hay estatus que leer, pero es un bloqueo.
             return SOFT_BLOCK_STATUS
         response = getattr(exc, "response", None)
-        status = getattr(response, "status_code", None)
+        # `status_code` propio: la excepción saneada que no puede llevar la
+        # respuesta (jsearch: la petición lleva la clave de RapidAPI).
+        status = getattr(response, "status_code", getattr(exc, "status_code", None))
         if isinstance(status, int) and status in BLOCK_STATUSES:
             return status
         exc = exc.__cause__ or exc.__context__

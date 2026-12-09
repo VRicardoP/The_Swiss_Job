@@ -38,6 +38,7 @@ from jobhunt_core.harvest.provider import (
 from jobhunt_core.harvest.providers.browser_headers import (
     BROWSER_HEADERS,
     MAX_PAGES_PARAM,
+    swept,
     page_budget,
 )
 from jobhunt_core.harvest.providers.rss_text import extract_job_skills, strip_html_tags
@@ -290,7 +291,7 @@ class StelleAdminProvider(BaseProvider):
             # permanente dejaba el scope «parcial para siempre» — lo que además
             # impedía que el kill-switch reseteara su contador de bloqueos. El
             # recuento viaja en el cursor y `health` vigila la PROPORCIÓN.
-            complete=exhausted,
+            complete=swept(exhausted, pages, budget),
             # Hasta el `total` que anuncia el propio portal (D7).
             exhaustive=exhausted,
         )

@@ -20,6 +20,7 @@ from jobhunt_core.harvest.provider import (
     blocking_status,
 )
 from jobhunt_core.harvest.providers.rss_text import extract_job_skills, strip_html_tags
+from jobhunt_core.harvest.providers.browser_headers import swept
 from jobhunt_core.harvest.types import FetchResult, RawListing
 
 SOURCE_NAME = "thehub"
@@ -129,6 +130,8 @@ class TheHubProvider(BaseProvider):
         started = time.monotonic()
         listings, pages, seen, invalid = [], 0, 0, 0
         exhausted, error = False, None
+        # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo.
+        cut_short = False
         blocked_with = None
         for page in range(1, MAX_PAGES + 1):
             remaining = SWEEP_BUDGET_S - (time.monotonic() - started)
@@ -144,7 +147,8 @@ class TheHubProvider(BaseProvider):
                     raise
                 # Bloqueo del portal en la página k>1 (DT-148 A2).
                 blocked_with = blocked_with or blocking_status(exc)
-                error = type(exc).__name__
+                # E3: el PRIMER error manda, como en el resto de proveedores.
+                error = error or type(exc).__name__
                 break
             pages += 1
             seen += len(rows)
@@ -157,7 +161,7 @@ class TheHubProvider(BaseProvider):
                     continue
                 remaining = SWEEP_BUDGET_S - (time.monotonic() - started)
                 if remaining <= 0:
-                    exhausted, error = False, "budget_exhausted"
+                    exhausted, cut_short = False, True
                     break
                 try:
                     detail = await _json(http, DETAIL_URL + job_id, remaining)
@@ -173,10 +177,10 @@ class TheHubProvider(BaseProvider):
                     # También en el detalle: un portal que nos bloquea ahí nos
                     # está bloqueando igual (DT-148 A2).
                     blocked_with = blocked_with or blocking_status(exc)
-                    error = type(exc).__name__
+                    error = error or type(exc).__name__
                 if index + 1 < len(rows):
                     await asyncio.sleep(PAUSE_S)
-            if exhausted or error == "budget_exhausted":
+            if exhausted or cut_short:
                 break
             if page < MAX_PAGES:
                 await asyncio.sleep(PAUSE_S)
@@ -188,7 +192,9 @@ class TheHubProvider(BaseProvider):
             tuple(listings),
             {"items_seen": seen, "pages": pages, "invalid": invalid},
             pages_fetched=pages,
-            complete=exhausted and error is None,
+            complete=swept(exhausted, pages, MAX_PAGES)
+            and error is None
+            and not cut_short,
             error=error,
             blocked_with=blocked_with,
         )
