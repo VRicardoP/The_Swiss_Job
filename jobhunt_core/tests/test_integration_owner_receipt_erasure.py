@@ -197,6 +197,8 @@ def test_delete_replay_is_preserved_and_new_receipts_are_erased(db, resource, le
     )
     assert first.status_code == 201
     path = "/v1/" + resource + "/" + first.json()["id"]
+    if resource == "applications":
+        path += f"?profile={pid}"  # A-30: obligatorio en sus escrituras
     key = uuid.uuid4().hex
     headers = {"Idempotency-Key": key, "If-Match": first.headers["etag"]}
     deleted = api._api(factory, path, token=token, method="DELETE", headers=headers)
