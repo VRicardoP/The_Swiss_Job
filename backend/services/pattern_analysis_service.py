@@ -1,7 +1,7 @@
 """PatternAnalysisService — analiza jobs rechazados para detectar patrones de exclusión.
 
 Metodología:
-1. Carga todos los MatchResult con feedback negativo (dismissed / thumbs_down).
+1. Carga del core el feedback del usuario y separa el negativo (dismissed / thumbs_down).
 2. Extrae n-gramas de títulos (1-gram, 2-gram, 3-gram) filtrando stop words.
 3. Calcula tasa de rechazo: veces_en_rechazados / veces_en_todos_los_matches.
 4. Extrae los tags más frecuentes en rechazados con alta tasa de rechazo.
@@ -14,13 +14,11 @@ import uuid
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import settings
-from models.job import Job
 from models.job_filter import PatternSuggestion
-from models.match_result import NEGATIVE_FEEDBACK, MatchResult
+from models.match_result import NEGATIVE_FEEDBACK
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +164,7 @@ def _extract_ngrams(titles: list[str]) -> list[str]:
 
 
 class PatternAnalysisService:
-    """Analiza MatchResults rechazados y genera PatternSuggestion para el usuario."""
+    """Analiza las ofertas rechazadas y genera PatternSuggestion para el usuario."""
 
     def __init__(self, db: AsyncSession) -> None:
         self._db = db
@@ -230,50 +228,17 @@ class PatternAnalysisService:
 
     async def get_rejected_count(self, user_id: uuid.UUID) -> int:
         """Devuelve el número de jobs con feedback negativo para el usuario."""
-        if settings.CORE_FEEDBACK_ENABLED:
-            rejected, _ = await self.load_jobs(user_id)
-            return len(rejected)
-        stmt = (
-            select(func.count())
-            .select_from(MatchResult)
-            .where(
-                MatchResult.user_id == user_id,
-                MatchResult.feedback.in_(NEGATIVE_FEEDBACK),
-            )
-        )
-        return (await self._db.execute(stmt)).scalar_one()
+        rejected, _ = await self.load_jobs(user_id)
+        return len(rejected)
 
     # --- Métodos internos ---
 
     async def load_jobs(self, user_id: uuid.UUID) -> tuple[list[dict], list[dict]]:
         """Carga jobs rechazados y todos los jobs del usuario como dicts."""
-        if settings.CORE_FEEDBACK_ENABLED:
-            from services.matching.feedback import CoreFeedback
+        from services.matching.feedback import CoreFeedback
 
-            jobs = await CoreFeedback(self._db).context(user_id)
-            return [j for j in jobs if j["feedback"] in NEGATIVE_FEEDBACK], jobs
-        stmt_all = (
-            select(MatchResult, Job)
-            .join(Job, MatchResult.job_hash == Job.hash)
-            .where(MatchResult.user_id == user_id)
-        )
-        rows = (await self._db.execute(stmt_all)).all()
-
-        all_jobs: list[dict] = []
-        rejected_jobs: list[dict] = []
-
-        for match, job in rows:
-            entry = {
-                "title": (job.title or "").strip(),
-                "company": (job.company or "").strip(),
-                "tags": job.tags or [],
-                "feedback": match.feedback,
-            }
-            all_jobs.append(entry)
-            if match.feedback in NEGATIVE_FEEDBACK:
-                rejected_jobs.append(entry)
-
-        return rejected_jobs, all_jobs
+        jobs = await CoreFeedback(self._db).context(user_id)
+        return [j for j in jobs if j["feedback"] in NEGATIVE_FEEDBACK], jobs
 
     def _analyze_title_patterns(
         self,

@@ -1,8 +1,7 @@
-"""Synchronous core feedback writer for the explicit F cutover.
+"""Synchronous core feedback writer, the only feedback writer of the BFF.
 
-No fallback or local dual-write. Enabling this writer requires migrating and
-reconciling existing marks under a freeze; merely deploying the client does not
-change the active writer. Old upstream aliases resolve in the core, not jobs.
+No fallback or local dual-write: the local writer over `match_results` was
+retired (A-21). Old upstream aliases resolve in the core, not jobs.
 """
 
 import re
@@ -37,11 +36,9 @@ async def block_feedback_writes(request: Request):
 
 
 def feedback_writer(db):
-    if settings.CORE_FEEDBACK_ENABLED:
-        return CoreFeedback(db)
-    from services.match_result_service import MatchResultService
-
-    return MatchResultService(db)
+    # A-21: el core es el UNICO escritor de feedback. La rama local que
+    # escribia en `match_results` (archivo de solo lectura) se retiro.
+    return CoreFeedback(db)
 
 
 class _SavedItem(BaseModel):
@@ -279,7 +276,7 @@ class CoreFeedback:
                 source = row.source.removeprefix("legacy:") if row.source else None
                 result.append(
                     {
-                        "match": _match_view(item, job_ref, None),
+                        "match": _match_view(item, job_ref),
                         "job": _job_view(vacancy, source),
                     }
                 )

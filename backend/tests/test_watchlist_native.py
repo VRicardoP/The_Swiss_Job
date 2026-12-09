@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from config import settings
 from services.schools.http_client import SchoolClient
 from services.schools.watchlist_state import CoreWatchlist
 from services.schools.port import CoreUnavailableError
@@ -21,7 +20,6 @@ async def test_native_school_can_create_draft_without_local_corpus(
     monkeypatch,
 ):
     user_id, _, _ = seeded
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     mid, jid = uuid.uuid4(), uuid.uuid4()
     ref = "f" * 32
     client = SchoolClient()
@@ -78,7 +76,6 @@ async def test_native_school_lookup_refuses_ambiguous_identity(
     monkeypatch,
 ):
     user_id, _, _ = seeded
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     client = SchoolClient()
     client.states = AsyncMock(return_value=[])
     client.request = AsyncMock(

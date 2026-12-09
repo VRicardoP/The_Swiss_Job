@@ -2,8 +2,9 @@
 
 Dos bloques:
 - Funciones puras de tokenización/n-gramas (_tokenize, _ngrams, _extract_ngrams).
-- Métodos async con DB: get_rejected_count y analyze_and_generate (umbral mínimo
-  y generación de una sugerencia cuando varios rechazados comparten un patrón).
+- analyze_and_generate con el contexto del core simulado (umbral mínimo y
+  generación de una sugerencia cuando varios rechazados comparten un patrón).
+  El recuento y la autoridad del core se prueban en test_pattern_core_authority.
 """
 
 import uuid
@@ -12,8 +13,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.job import Job
-from models.match_result import MatchResult
+from services.matching.feedback import CoreFeedback
 from services.pattern_analysis_service import (
     PatternAnalysisService,
     _extract_ngrams,
@@ -83,65 +83,25 @@ async def _register(client: AsyncClient) -> uuid.UUID:
     return uuid.UUID(me.json()["id"])
 
 
-async def _insert_job(db: AsyncSession, h: str, title: str, tags=None) -> None:
-    valid = {c.key for c in Job.__table__.columns}
-    data = {
-        "hash": h,
-        "source": "test",
-        "title": title,
-        "company": "C",
-        "url": f"https://x.ch/{h}",
-        "is_active": True,
-        "tags": tags or [],
-    }
-    db.add(Job(**{k: v for k, v in data.items() if k in valid}))
-    await db.commit()
+def _core_context(monkeypatch, titles_and_feedback) -> None:
+    """El analizador lee el feedback del core (A-21: no hay rama local)."""
 
+    async def context(self, user_id):
+        return [
+            {"title": title, "company": "C", "tags": [], "feedback": feedback}
+            for title, feedback in titles_and_feedback
+        ]
 
-async def _seed(db: AsyncSession, user_id: uuid.UUID, h: str, feedback=None) -> None:
-    db.add(
-        MatchResult(
-            user_id=user_id,
-            job_hash=h,
-            score_embedding=0.1,
-            score_salary=0.1,
-            score_location=0.1,
-            score_recency=0.1,
-            score_llm=0.0,
-            score_final=10.0,
-            matching_skills=[],
-            missing_skills=[],
-            feedback=feedback,
-        )
-    )
-    await db.commit()
-
-
-@pytest.mark.anyio
-class TestGetRejectedCount:
-    async def test_counts_only_negative_feedback(
-        self, client: AsyncClient, db_session: AsyncSession
-    ):
-        user_id = await _register(client)
-        await _insert_job(db_session, "r1", "Teacher A")
-        await _insert_job(db_session, "r2", "Teacher B")
-        await _insert_job(db_session, "r3", "Editor C")
-        await _seed(db_session, user_id, "r1", feedback="dismissed")
-        await _seed(db_session, user_id, "r2", feedback="thumbs_down")
-        await _seed(db_session, user_id, "r3", feedback="thumbs_up")  # no cuenta
-
-        count = await PatternAnalysisService(db_session).get_rejected_count(user_id)
-        assert count == 2
+    monkeypatch.setattr(CoreFeedback, "context", context)
 
 
 @pytest.mark.anyio
 class TestAnalyzeAndGenerate:
     async def test_returns_zero_below_min_rejected(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
     ):
         user_id = await _register(client)
-        await _insert_job(db_session, "z1", "Teacher A")
-        await _seed(db_session, user_id, "z1", feedback="dismissed")
+        _core_context(monkeypatch, [("Teacher A", "dismissed")])
 
         generated = await PatternAnalysisService(db_session).analyze_and_generate(
             user_id, min_rejected=2
@@ -149,13 +109,13 @@ class TestAnalyzeAndGenerate:
         assert generated == 0
 
     async def test_generates_suggestion_for_shared_pattern(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
     ):
         user_id = await _register(client)
         # 3 rechazados que comparten "teacher" → tasa de rechazo 100%
-        for i in range(3):
-            await _insert_job(db_session, f"t{i}", f"Primary Teacher {i}")
-            await _seed(db_session, user_id, f"t{i}", feedback="dismissed")
+        _core_context(
+            monkeypatch, [(f"Primary Teacher {i}", "dismissed") for i in range(3)]
+        )
 
         generated = await PatternAnalysisService(db_session).analyze_and_generate(
             user_id, min_rejected=2

@@ -264,9 +264,8 @@ class Settings(BaseSettings):
     CORE_HTTP_TIMEOUT_SECONDS: float = 5.0
     # Opt-in after aggregate parity has been measured against the legacy UI.
     CORE_MATCH_FACETS_ENABLED: bool = False
-    # F writer cutover: enable ONLY after frozen feedback migration/reconciliation.
-    # Once enabled there is no fallback to a local feedback writer or saved feed.
-    CORE_FEEDBACK_ENABLED: bool = False
+    # A-21: CORE_FEEDBACK_ENABLED se retiró. El core es el único escritor de
+    # feedback; la rama local sobre `match_results` (archivo) ya no existe.
     # Activate only after core0049 + enrollment + frozen source reconciliation.
     # False still captures edits transactionally, but never transfers authority.
     CORE_PROFILE_SYNC_ENABLED: bool = False
