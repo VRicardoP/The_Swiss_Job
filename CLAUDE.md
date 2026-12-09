@@ -50,9 +50,11 @@
   cada 5 min, salud de watchlist cada 6 h, digest de watchlist 18:00 y alerta
   de profesor cada 6 h (que lee el CATÁLOGO DEL CORE, no `jobs`)
 - **`jobs` es un ARCHIVO de sólo lectura.** Última alta en producción:
-  11-10-2026; no tiene ningún escritor desde el corte de la cosecha. El overlay
-  local la sigue LEYENDO (`match_result_service`, `pattern_analysis`,
-  `watchlist_state`), y por eso no se borra. DT-148 retiró lo que la escribía o
+  11-10-2026; no tiene ningún escritor desde el corte de la cosecha. La siguen
+  LEYENDO `routers/documents.py` y `tasks/watchlist_tasks.py`, y por eso no se
+  borra. A-21 (2026-12-09) retiró el overlay local de feedback y el ajuste
+  `CORE_FEEDBACK_ENABLED`: el core es el único escritor de feedback y
+  `match_results` ya no tiene escritor latente. DT-148 retiró lo que la escribía o
   la barría: chequeo nocturno de URLs, limpieza de caducadas a 60 días, digest
   diario de matches y el vertical local de candidaturas (`job_applications`,
   con cero filas en toda su vida)
@@ -454,8 +456,9 @@ Tres cosas que NO deben deshacerse sin medir:
    (1,1-9,3 s frente a 0,4-0,9 s para el mismo número), y se apoya en el índice
    parcial `ix_pvs_feed_current_eval` (`core0051`). El `current_eval_id IS NOT NULL`
    redundante del WHERE es lo que deja al planificador alcanzarlo.
-3. La rama de `CORE_FEEDBACK_ENABLED = false` **conserva el recorrido completo**:
-   allí sí hay exclusiones locales y el total es un subconjunto recalculado.
+3. *(Retirado por A-21, 2026-12-09.)* La rama de `CORE_FEEDBACK_ENABLED = false`,
+   que conservaba el recorrido completo por sus exclusiones locales, ya no
+   existe: el BFF no excluye nada del feed y siempre corta en `offset + limit`.
 
 4. **El idioma de la oferta VIAJA; no se deduce al servir.** `VacancyDTO.language`
    (aditivo y opcional) → `_vacancy_dtos` → `_job_view` → router. Antes el campo

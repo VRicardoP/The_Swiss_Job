@@ -1,4 +1,4 @@
-"""Single-writer F switch remains off until the frozen migration is verified."""
+"""Core is the single feedback writer; the local `match_results` writer is gone (A-21)."""
 
 import uuid
 
@@ -12,22 +12,22 @@ from config import settings
 from models.match_result import MatchResult
 from services.matching import core_client
 from services.matching.feedback import CoreFeedback, feedback_writer
-from services.match_result_service import MatchResultService
 from services.matching.identity import set_profile_link
 from tests.test_matching_contract import _register, _match_dto
 
 
 @pytest.mark.asyncio
-async def test_feedback_switch_default_keeps_local_writer(db_session, monkeypatch):
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", False)
-    assert isinstance(feedback_writer(db_session), MatchResultService)
+async def test_feedback_writer_is_always_core(db_session):
+    """A-21: sin ajuste que lo apague, ningun despliegue puede reactivar
+    escrituras sobre el archivo `match_results`."""
+    assert isinstance(feedback_writer(db_session), CoreFeedback)
+    assert not hasattr(settings, "CORE_FEEDBACK_ENABLED")
 
 
 @pytest.mark.asyncio
 async def test_feedback_switch_serves_native_without_job_and_ignores_local_overlay(
     client, db_session, monkeypatch
 ):
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     uid, _ = await _register(client)
     await set_profile_link(db_session, uid, uuid.uuid4())
     item = _match_dto("python_zurich", legacy=False)
@@ -51,7 +51,6 @@ async def test_feedback_router_never_falls_back_after_write_failure(
 ):
     from routers import match as router
 
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     uid, headers = await _register(client)
     await set_profile_link(db_session, uid, uuid.uuid4())
 
@@ -83,7 +82,6 @@ async def test_saved_route_selects_the_core_feedback_reader_at_composition(
 ):
     from routers import match as router
 
-    monkeypatch.setattr(settings, "CORE_FEEDBACK_ENABLED", True)
     uid, headers = await _register(client)
     saved = AsyncMock(return_value=([], 0))
     monkeypatch.setattr(
@@ -121,5 +119,5 @@ async def test_feedback_freeze_blocks_writes_before_auth_but_not_reads(
     assert (await client.get("/api/v1/match/saved")).status_code in (401, 403)
     assert (await client.get("/health/feedback")).json() == {
         "writes": "frozen",
-        "writer": "local",
+        "writer": "core",
     }
