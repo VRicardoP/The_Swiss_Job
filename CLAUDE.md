@@ -24,6 +24,11 @@
 > Lección de método que vale para el próximo que lea esto: en esa pasada la
 > EJECUCIÓN desmintió tres cosas que parecían ciertas leyendo, y confirmó dos
 > que parecían exageradas.
+>
+> **SHA citado de antes del 2026-12-09 → tradúcelo con
+> `grep "^<sha>" docs/audits/MAPA_SHAS_REESCRITURA_2026-12-09.txt`.** Ese día se
+> reescribió el historial para retirar una credencial (A-02): los SHA de docs,
+> memoria y etiquetas de imagen `point5-*` anteriores ya no existen tal cual.
 
 ---
 
