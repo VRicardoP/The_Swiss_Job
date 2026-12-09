@@ -804,6 +804,12 @@ abortar el lote y loguear ERROR nombrando `GROQ_RERANK_MODEL` y el catálogo viv
 ## A-21 · `MatchResultService` sigue siendo un escritor LATENTE del archivo
 **Área:** `backend/services/match_result_service.py:130-159` + `services/matching/feedback.py:39-44` · **CONFIRMADO (inactivo hoy)**
 
+> **CERRADO el 2026-12-09** (decisión F2 del propietario: la rama local NO es
+> camino de rollback). Se retiraron `match_result_service.py`, la rama
+> `_results_with_local_overlay`, las ramas locales de `pattern_analysis_service`
+> y `watchlist_state`, y el propio ajuste `CORE_FEEDBACK_ENABLED`: el core es el
+> único escritor de feedback y ningún despliegue puede reactivar el local.
+
 `pg_insert(MatchResult)` + `on_conflict_do_update` es un escritor real sobre una
 tabla que `CLAUDE.md` y la memoria declaran ARCHIVO de sólo lectura. Hoy está
 apagado (`CORE_FEEDBACK_ENABLED: 'true'`), pero `feedback_writer()` lo devuelve en

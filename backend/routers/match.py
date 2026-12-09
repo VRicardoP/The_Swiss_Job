@@ -350,13 +350,8 @@ async def get_saved_jobs(
     offset: int = Query(0, ge=0),
 ):
     """Devuelve los empleos marcados como 'Good' (thumbs_up o applied)."""
-    matching = (
-        feedback_writer(db)
-        if settings.CORE_FEEDBACK_ENABLED
-        else await resolve_matching(db, current_user.id)
-    )
     try:
-        results, total = await matching.saved(
+        results, total = await feedback_writer(db).saved(
             current_user.id,
             limit=limit,
             offset=offset,
