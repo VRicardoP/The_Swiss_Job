@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 
 from jobhunt_core import outbox, profiles, saved_searches, search_execution as execution
+from jobhunt_core.retention import purge_retention
 from jobhunt_core.harvest.providers import legacy_shadow
 from jobhunt_core.harvest.sink import RawListingSink
 from jobhunt_core.harvest.types import RawListing
@@ -483,3 +484,70 @@ def test_every_notify_frequency_has_an_interval(db):  # noqa: F811  (la fixture,
             return {row.enumlabel for row in rows}
 
     assert asyncio.run(labels()) == set(execution.INTERVALS)
+
+
+def test_retention_drops_only_observations_of_archived_vacancies(db):  # noqa: F811  (la fixture, no una redefinición)
+    """#57: la observación de una vacante archivada no la lee nadie y cae; la
+    de una FUSIONADA se queda porque el CTE `consumed` parte de ella para no
+    volver a avisar de la superviviente."""
+    factory, made = db
+    tag = uuid.uuid4().hex[:8]
+    corpus(
+        factory,
+        made,
+        f"Python archived {tag}",
+        f"Python merged {tag}",
+        f"Python survivor {tag}",
+    )
+
+    async def go():
+        async with factory() as s:
+            sid, _, tenant, _ = await new_search(s, made)
+            await run(s, sid, tenant)
+            ids = dict(
+                (
+                    await s.execute(
+                        sa.text("""
+                SELECT r.content->>'title', o.vacancy_id
+                FROM saved_search_observations o
+                JOIN vacancies v ON v.id=o.vacancy_id
+                JOIN offer_revisions r ON r.id=v.current_offer_revision_id
+                WHERE o.saved_search_id=:sid
+            """),
+                        {"sid": sid},
+                    )
+                ).all()
+            )
+            archived = ids[f"Python archived {tag}"]
+            merged = ids[f"Python merged {tag}"]
+            survivor = ids[f"Python survivor {tag}"]
+            await s.execute(
+                sa.text("UPDATE vacancies SET archived_at=now() WHERE id=:id"),
+                {"id": archived},
+            )
+            await s.execute(
+                sa.text("UPDATE vacancies SET merged_into=:to WHERE id=:id"),
+                {"id": merged, "to": survivor},
+            )
+            await s.commit()
+
+            await purge_retention(s)
+            await s.commit()
+
+            kept = set(
+                (
+                    await s.execute(
+                        sa.text(
+                            "SELECT vacancy_id FROM saved_search_observations "
+                            "WHERE saved_search_id=:sid"
+                        ),
+                        {"sid": sid},
+                    )
+                ).scalars()
+            )
+            assert archived not in kept
+            assert {merged, survivor} <= kept
+            # Ni la archivada vuelve a observarse ni la fusión fabrica novedad.
+            assert (await run(s, sid, tenant))["matches"] == 0
+
+    asyncio.run(go())
