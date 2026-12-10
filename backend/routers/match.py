@@ -6,6 +6,7 @@ whose separate migration gates are still active.
 """
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,9 @@ from core.security import get_current_user
 from database import get_db
 from models.user import User
 from schemas.match import (
+    DismissalsRequest,
+    DismissalsResponse,
+    DismissalsTrashResponse,
     ImplicitFeedbackRequest,
     ImplicitFeedbackResponse,
     MatchFeedbackRequest,
@@ -42,6 +46,11 @@ from utils.text import strip_html_tags
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/match", tags=["match"])
+
+
+def _search(q: str | None) -> str | None:
+    """Texto de búsqueda normalizado; vacío o sólo espacios es «sin búsqueda»."""
+    return (q or "").strip() or None
 
 
 def _redis(request: Request):
@@ -195,12 +204,13 @@ async def get_match_facets(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    q: Annotated[str | None, Query(max_length=200)] = None,
 ):
     if not settings.CORE_MATCH_FACETS_ENABLED:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     await mark_active(_redis(request), current_user.id)
     try:
-        return await CoreMatching(db).facets(current_user.id)
+        return await CoreMatching(db).facets(current_user.id, q=_search(q))
     except MatchingError as exc:
         raise _matching_http_error(exc) from exc
 
@@ -213,8 +223,11 @@ async def get_match_results(
     limit: int = Query(20, ge=1, le=3000),
     offset: int = Query(0, ge=0),
     category: str | None = Query(None, pattern=r"^(?:[A-M]|otros|__watchlist)$"),
+    q: Annotated[str | None, Query(max_length=200)] = None,
 ):
     """Get latest AI match results for the current user."""
+    # #101: la búsqueda va al core sin caché (ver CoreMatching.results).
+    search = {"q": _search(q)} if _search(q) else {}
     if category is not None and not settings.CORE_MATCH_FACETS_ENABLED:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     await mark_active(_redis(request), current_user.id)
@@ -229,6 +242,7 @@ async def get_match_results(
                 current_user.id,
                 limit=limit,
                 offset=offset,
+                **search,
             )
         else:
             results, total = await matching.results(
@@ -236,6 +250,7 @@ async def get_match_results(
                 limit=limit,
                 offset=offset,
                 category=category,
+                **search,
             )
     except MatchingError as exc:
         raise _matching_http_error(exc) from exc
@@ -340,6 +355,33 @@ async def clear_feedback(
         job_hash=job_hash,
         feedback=None,
     )
+
+
+@router.post("/dismissals", response_model=DismissalsResponse)
+async def dismiss_many(
+    body: DismissalsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Descarta o recupera varias ofertas de una vez (#102-#104)."""
+    try:
+        return await feedback_writer(db).dismissals(
+            current_user.id, body.job_hashes, body.action
+        )
+    except MatchingError as exc:
+        raise _matching_http_error(exc) from exc
+
+
+@router.get("/dismissals", response_model=DismissalsTrashResponse)
+async def dismissed_recently(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Papelera: lo descartado que aún se puede recuperar."""
+    try:
+        return await feedback_writer(db).trash(current_user.id)
+    except MatchingError as exc:
+        raise _matching_http_error(exc) from exc
 
 
 @router.get("/saved", response_model=MatchResultsResponse)

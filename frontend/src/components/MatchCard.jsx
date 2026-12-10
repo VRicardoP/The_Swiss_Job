@@ -97,7 +97,15 @@ function FeedbackButton({ active, activeTone = "success", icon, label, onClick, 
   );
 }
 
-function MatchCard({ match, onFeedback, onClearFeedback, onImplicit }) {
+function MatchCard({
+  match,
+  onFeedback,
+  onClearFeedback,
+  onImplicit,
+  onDismiss,
+  selected,
+  onToggleSelect,
+}) {
   const salary = formatSalary(match.job_salary_min, match.job_salary_max);
 
   function handleJobClick() {
@@ -115,8 +123,22 @@ function MatchCard({ match, onFeedback, onClearFeedback, onImplicit }) {
   const title = match.job_title_en || match.job_title;
 
   return (
-    <article className="group rounded-xl border border-border bg-surface p-4 sm:p-5 transition-all duration-150 hover:border-border-strong hover:shadow-card-hover">
+    <article
+      className={cn(
+        "group rounded-xl border bg-surface p-4 sm:p-5 transition-all duration-150 hover:border-border-strong hover:shadow-card-hover",
+        selected ? "border-ink" : "border-border",
+      )}
+    >
       <div className="flex gap-3 sm:gap-4">
+        {onToggleSelect && (
+          <input
+            type="checkbox"
+            checked={Boolean(selected)}
+            onChange={() => onToggleSelect(match.job_hash)}
+            aria-label={`Select ${title}`}
+            className="mt-3 h-4 w-4 shrink-0 accent-ink"
+          />
+        )}
         <Avatar name={match.job_company || "?"} size="md" />
 
         <div className="min-w-0 flex-1">
@@ -252,8 +274,20 @@ function MatchCard({ match, onFeedback, onClearFeedback, onImplicit }) {
           activeTone="error"
           icon={<ThumbsDown className="h-3.5 w-3.5" />}
           label="Not for me"
-          onClick={() => toggleFeedback("thumbs_down")}
-          title={match.feedback === "thumbs_down" ? "Unmark" : "Dismiss"}
+          // #102: con `onDismiss` descarta de verdad (recuperable 24 h desde la
+          // papelera); sin él, conserva el pulgar abajo de siempre.
+          onClick={() =>
+            onDismiss
+              ? onDismiss(match.job_hash)
+              : toggleFeedback("thumbs_down")
+          }
+          title={
+            onDismiss
+              ? "Dismiss (recoverable for 24 h)"
+              : match.feedback === "thumbs_down"
+                ? "Unmark"
+                : "Dismiss"
+          }
         />
 
         {match.job_url && (

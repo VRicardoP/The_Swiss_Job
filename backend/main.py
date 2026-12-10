@@ -19,6 +19,7 @@ from logging_setup import configure_logging
 from services.scheduler import run_scheduler_with_leader_lock
 from services.exclusions_sync import run_exclusion_delivery
 from services.sse_manager import SSEManager
+from routers.admission_filters import router as admission_filters_router
 from routers.analytics import router as analytics_router
 from routers.auth import router as auth_router
 from routers.documents import router as documents_router
@@ -207,6 +208,7 @@ app.add_middleware(
 )
 
 # Routers
+app.include_router(admission_filters_router)
 app.include_router(analytics_router)
 app.include_router(auth_router)
 app.include_router(documents_router)

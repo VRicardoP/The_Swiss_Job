@@ -165,13 +165,9 @@ class CoreFeedback:
         # (`jobhunt_core/feedback.py`), asi que el recorrido cacheado sigue
         # describiendo lo que el core sirve.
         if kind == "feedback":
-            from services.matching.core_client import clear_feed_cache
-
-            clear_feed_cache(pid)
-            # M3/T12: y se avisa al OTRO worker de gunicorn, cuya caché es suya.
-            from services.matching.cache_bus import publicar
-
-            await publicar(pid)
+            # M3/T12: limpia la caché propia y avisa al OTRO worker de
+            # gunicorn, cuya caché es suya.
+            await self._invalidate(pid)
         if response.status_code == 404:
             return None
         try:
@@ -186,6 +182,84 @@ class CoreFeedback:
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             raise CoreUnavailableError("respuesta core inválida para feedback") from exc
         return ack
+
+    async def _invalidate(self, pid):
+        from services.matching.cache_bus import publicar
+        from services.matching.core_client import clear_feed_cache
+
+        clear_feed_cache(pid)
+        await publicar(pid)
+
+    async def dismissals(self, user_id, job_hashes, action):
+        """Descarta o recupera varias ofertas (#102-#104).
+
+        Las vacantes van al core en UNA petición idempotente; las de colegio
+        (sin vacante en el corpus) siguen su camino de siempre, una a una.
+        Devuelve qué referencias se aplicaron y cuáles no.
+        """
+        pid = await self._profile(user_id)
+        vacancies: dict[str, str] = {}
+        applied, skipped = [], []
+        for ref in dict.fromkeys(job_hashes):
+            target = await self._target(ref)
+            if target is None:
+                skipped.append(ref)
+            elif target[0] == "vacancies":
+                vacancies[str(target[1])] = ref
+            else:
+                feedback = "dismissed" if action == "dismiss" else None
+                ack = await self._write(
+                    user_id, ref, "feedback", {"feedback": feedback}
+                )
+                (applied if ack else skipped).append(ref)
+        if vacancies:
+            response = await self._request(
+                "POST",
+                f"/profiles/{pid}/dismissals",
+                json={"vacancy_ids": list(vacancies), "action": action},
+                headers={"Idempotency-Key": str(uuid.uuid4())},
+            )
+            # Como en `_write`: se invalida también ante un 404, que no prueba
+            # que nada cambiara.
+            await self._invalidate(pid)
+            if response.status_code == 404:
+                raise CoreUnavailableError("perfil core no disponible")
+            try:
+                ack = response.json()
+                refused = {str(uuid.UUID(v)) for v in ack["skipped"]}
+                if uuid.UUID(ack["profile_id"]) != pid or ack["action"] != action:
+                    raise ValueError("unexpected dismissals acknowledgement")
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise CoreUnavailableError(
+                    "respuesta core inválida para descartes"
+                ) from exc
+            for vid, ref in vacancies.items():
+                (skipped if vid in refused else applied).append(ref)
+        return {"applied": applied, "skipped": skipped}
+
+    async def trash(self, user_id):
+        """Lo descartado en la ventana en que aún se puede recuperar."""
+        pid = await self._profile(user_id)
+        response = await self._request("GET", f"/profiles/{pid}/dismissals")
+        if response.status_code == 404:
+            raise CoreUnavailableError("perfil core no disponible")
+        try:
+            page = response.json()
+            return {
+                "undo_hours": int(page["undo_hours"]),
+                "items": [
+                    {
+                        "job_hash": str(uuid.UUID(row["vacancy_id"])),
+                        "title": row["title"],
+                        "company": row["company"],
+                        "source": row["source"],
+                        "dismissed_at": row["dismissed_at"],
+                    }
+                    for row in page["items"]
+                ],
+            }
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise CoreUnavailableError("payload core inválido para papelera") from exc
 
     async def submit_feedback(self, user_id, job_hash, feedback):
         return await self._write(user_id, job_hash, "feedback", {"feedback": feedback})

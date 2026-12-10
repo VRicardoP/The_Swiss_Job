@@ -31,6 +31,7 @@ import {
   SkeletonCard,
   cn,
 } from "../components/ui";
+import SharedFiltersPanel from "../components/SharedFiltersPanel";
 
 function confidenceTone(c) {
   if (c >= 0.75) return { label: "High", variant: "error" };
@@ -282,6 +283,8 @@ export default function FiltersPage() {
       label: "Active filters",
       count: filters.length,
     },
+    // #106-#107: los compartidos van aparte; no mezclar los dos conceptos.
+    { key: "shared", label: "Shared filters", count: 0 },
   ];
 
   return (
@@ -385,6 +388,8 @@ export default function FiltersPage() {
           </QueryState>
         </section>
       )}
+
+      {tab === "shared" && <SharedFiltersPanel />}
 
       {/* Panel filtros activos */}
       {tab === "filters" && (
