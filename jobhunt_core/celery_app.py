@@ -85,6 +85,7 @@ celery_app.conf.update(
         "jobhunt.matching.recover": {"queue": "core.matching"},
         "jobhunt.delivery.check_health": {"queue": "core.default"},
         "jobhunt.idempotency.purge_expired": {"queue": "core.default"},
+        "jobhunt.admission.apply_filters": {"queue": "core.default"},
         # Salud de la COSECHA (G9 P2-C): observabilidad de solo lectura — misma
         # cola core.default para no quedar
         # detrás de un lote de cosecha en core.harvest (donde la enviaría el
@@ -230,4 +231,5 @@ celery_app.conf.include = [
     "jobhunt_core.tasks.delivery",
     "jobhunt_core.tasks.searches",
     "jobhunt_core.tasks.idempotency",
+    "jobhunt_core.tasks.admission",
 ]

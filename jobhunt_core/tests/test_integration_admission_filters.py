@@ -1,0 +1,287 @@
+"""#106-#107: filtros de admisión compartidos — al descargar y sobre lo almacenado."""
+
+import asyncio
+import os
+import uuid
+
+import httpx
+import pytest
+import sqlalchemy as sa
+
+from jobhunt_core.config import settings
+from jobhunt_core.harvest.admission import filter_listings
+from jobhunt_core.harvest.providers import native_isp_workday
+from jobhunt_core.harvest.provider import BaseProvider
+from jobhunt_core.harvest.runner import run_scope
+from jobhunt_core.harvest.types import FetchResult
+from jobhunt_core.tasks import admission as task
+from jobhunt_core.tests import test_integration_api as api
+from jobhunt_core.tests.test_integration_api import db  # noqa: F401
+from jobhunt_core.tests.test_integration_harvest import CollectSink
+from jobhunt_core.tests.test_integration_matching import _listing
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("CORE_ADMIN_DATABASE_URL"), reason="requires isolated PostgreSQL"
+)
+
+WRITE = ["profiles:write", "vacancies:read"]
+
+
+def sql(factory, statement, **params):
+    async def run():
+        async with factory() as session:
+            result = await session.execute(sa.text(statement), params)
+            await session.commit()
+            return result.mappings().all() if result.returns_rows else None
+
+    return asyncio.run(run())
+
+
+@pytest.fixture
+def enabled(monkeypatch, db):  # noqa: F811  (la fixture, no una redefinición)
+    """Ajuste encendido, encolado capturado y la lista GLOBAL vaciada al salir."""
+    factory, _ = db
+    monkeypatch.setattr(settings, "CORE_ADMISSION_FILTERS_ENABLED", True)
+    queued = []
+    monkeypatch.setattr(
+        task.apply_filters_task, "apply_async", lambda *a, **k: queued.append(1)
+    )
+    yield queued
+    sql(factory, "DELETE FROM admission_filters")
+
+
+def apply(factory):
+    return asyncio.run(task._apply_impl(session_factory=factory))
+
+
+def put(factory, token, patterns):
+    return api._api(
+        factory,
+        "/v1/admission-filters",
+        token=token,
+        method="PUT",
+        json_body={"patterns": patterns},
+    )
+
+
+def vacancy(factory, vid):
+    return sql(
+        factory,
+        "SELECT v.archived_at, v.archived_reason, "
+        "(SELECT count(*) FROM source_listing_incarnations i "
+        " WHERE i.vacancy_id = v.id AND i.ended_at IS NULL) AS active "
+        "FROM vacancies v WHERE v.id = :v",
+        v=vid,
+    )[0]
+
+
+def link_to_school(factory, pid, vid):
+    """Vincula la vacante a un colegio vigilado; devuelve su limpieza."""
+    school, monitor, detail = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    cid = sql(factory, "SELECT consumer_id FROM profiles WHERE id=:p", p=pid)[0][
+        "consumer_id"
+    ]
+    sql(
+        factory,
+        "INSERT INTO schools(id,school_key,name,country) VALUES (:i,:k,'ADM','CH')",
+        i=school,
+        k=f"CH:adm-{school.hex[:8]}",
+    )
+    sql(
+        factory,
+        "INSERT INTO school_monitors(id,consumer_id,school_id,external_ref,settings) "
+        "VALUES (:i,:c,:s,'adm','{}'::jsonb)",
+        i=monitor,
+        c=cid,
+        s=school,
+    )
+    sql(
+        factory,
+        "INSERT INTO school_job_details(id,monitor_id,consumer_id,source_ref,"
+        "vacancy_id,metadata) VALUES (:i,:m,:c,'ref',:v,'{}'::jsonb)",
+        i=detail,
+        m=monitor,
+        c=cid,
+        v=vid,
+    )
+
+    def cleanup():
+        sql(factory, "DELETE FROM school_job_details WHERE id=:i", i=detail)
+        sql(factory, "DELETE FROM school_monitors WHERE id=:i", i=monitor)
+        sql(factory, "DELETE FROM schools WHERE id=:i", i=school)
+
+    return cleanup
+
+
+def test_filter_archives_what_nobody_keeps_and_removing_it_restores_only_its_own(
+    db,  # noqa: F811
+    enabled,
+):
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    titles = (
+        f"{tok} junior",
+        f"{tok} saved",
+        f"{tok} closed",
+        f"{tok} school",
+        "unrelated role",
+    )
+    pid, vacs, _ = api._seed_matches(factory, created, titles=titles)
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    junior, saved, closed, school_vac, other = (vacs[t] for t in titles)
+    school_link = link_to_school(factory, pid, school_vac)
+    sql(
+        factory,
+        "INSERT INTO profile_vacancy_state (profile_id, vacancy_id, saved_at) "
+        "VALUES (:p, :v, now()) ON CONFLICT (profile_id, vacancy_id) "
+        "DO UPDATE SET saved_at = now()",
+        p=pid,
+        v=saved,
+    )
+    # Archivada por el ciclo normal: no es del filtro y no debe "restaurarse".
+    sql(
+        factory,
+        "UPDATE source_listing_incarnations SET ended_at = now() WHERE vacancy_id=:v",
+        v=closed,
+    )
+    sql(factory, "UPDATE vacancies SET archived_at = now() WHERE id=:v", v=closed)
+
+    preview = api._api(
+        factory,
+        "/v1/admission-filters/preview",
+        token=token,
+        method="POST",
+        json_body={"pattern": tok.upper()},
+    )
+    assert preview.status_code == 200
+    assert preview.json()["would_archive"] == 1
+    assert preview.json()["kept_by_user_state"] == 1
+    assert vacancy(factory, junior)["archived_at"] is None, "previsualizar no cambia"
+
+    r = put(factory, token, [tok])
+    assert r.status_code == 200 and r.json()["added"] == 1 and enabled == [1]
+    fid = r.json()["filters"][0]["id"]
+    assert apply(factory)["archived"] >= 1
+
+    assert vacancy(factory, junior)["archived_reason"] == f"filter:{fid}"
+    assert vacancy(factory, junior)["active"] == 0, "archivada ⇒ sin encarnación"
+    assert vacancy(factory, saved)["archived_at"] is None, "la conserva un usuario"
+    assert vacancy(factory, other)["archived_at"] is None
+    assert vacancy(factory, school_vac)["archived_at"] is None, "colegios: nunca"
+
+    r = put(factory, token, [])
+    assert r.json()["removed"] == 1
+    apply(factory)
+    restored = vacancy(factory, junior)
+    assert restored["archived_at"] is None and restored["archived_reason"] is None
+    assert restored["active"] == 1, "se reabre la encarnación que cerró el filtro"
+    assert vacancy(factory, closed)["archived_at"] is not None, "sólo lo suyo"
+    school_link()
+
+
+def test_short_patterns_are_rejected_and_writing_needs_scope(db, enabled):  # noqa: F811
+    factory, created = db
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    _, _, reader = api._issue(factory, created, "tenant-adm", ["vacancies:read"])
+
+    assert put(factory, token, ["dev"]).status_code == 400
+    assert put(factory, token, ["  dev  "]).status_code == 400
+    short = api._api(
+        factory,
+        "/v1/admission-filters/preview",
+        token=token,
+        method="POST",
+        json_body={"pattern": "ai"},
+    )
+    assert short.status_code == 400
+    assert put(factory, reader, ["praktikum"]).status_code == 403
+    listed = api._api(factory, "/v1/admission-filters", token=reader)
+    assert listed.status_code == 200 and listed.json()["filters"] == []
+    assert enabled == []
+
+
+def test_disabled_setting_touches_nothing(db, enabled, monkeypatch):  # noqa: F811
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    _pid, vacs, _ = api._seed_matches(factory, created, titles=(f"{tok} x", "y"))
+    sql(
+        factory,
+        "INSERT INTO admission_filters (kind, pattern) VALUES ('title_contains', :p)",
+        p=tok,
+    )
+    monkeypatch.setattr(settings, "CORE_ADMISSION_FILTERS_ENABLED", False)
+    assert apply(factory) == {"status": "disabled"}
+    assert vacancy(factory, vacs[f"{tok} x"])["archived_at"] is None
+
+
+class Provider(BaseProvider):
+    name = "arbeitnow"
+
+    def __init__(self, listings):
+        self.listings = listings
+
+    async def fetch_new(self, params, cursor, http):
+        return FetchResult(self.listings, {"complete_feed": True})
+
+
+def test_download_drops_filtered_listings_and_counts_them(db, enabled):  # noqa: F811
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    source_id, scope_id = uuid.uuid4(), uuid.uuid4()
+    created["sources"].append(source_id)
+    created["scopes"].append(scope_id)
+    sql(
+        factory,
+        "INSERT INTO sources (id, name, tier) VALUES (:i, 'arbeitnow', 0)",
+        i=source_id,
+    )
+    sql(
+        factory,
+        "INSERT INTO harvest_scopes (id, source_id, params, tier) "
+        "VALUES (:i, :s, '{}'::jsonb, 0)",
+        i=scope_id,
+        s=source_id,
+    )
+    sql(
+        factory,
+        "INSERT INTO admission_filters (kind, pattern) VALUES ('title_contains', :p)",
+        p=tok,
+    )
+    hit, keep = (
+        _listing("hit", f"Senior {tok.upper()} role"),
+        _listing("keep", "python dev"),
+    )
+    sink = CollectSink()
+
+    async def run():
+        async with httpx.AsyncClient() as http:
+            return await run_scope(
+                str(scope_id), Provider((hit, keep)), sink, http, factory
+            )
+
+    asyncio.run(run())
+    assert sink.batches[0][1] == (keep,)
+    cursor = sql(
+        factory, "SELECT cursor FROM source_scope_state WHERE scope_id=:s", s=scope_id
+    )[0]["cursor"]
+    assert cursor["_admission"]["filtered_shared"] == 1
+
+
+def test_school_sources_are_never_filtered(db, enabled):  # noqa: F811
+    factory, _ = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    sql(
+        factory,
+        "INSERT INTO admission_filters (kind, pattern) VALUES ('title_contains', :p)",
+        p=tok,
+    )
+    result = FetchResult((_listing("s", f"{tok} Lehrperson"),), {})
+
+    async def run(source):
+        async with factory() as session:
+            return await filter_listings(session, source, result)
+
+    # Control: la misma oferta en una fuente normal SÍ se filtra; así el test
+    # no pasa porque la fuente carezca de extractor de identidad.
+    assert asyncio.run(run("arbeitnow")).listings == ()
+    assert asyncio.run(run(native_isp_workday.SOURCE_NAME)) is result
