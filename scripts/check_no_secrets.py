@@ -26,7 +26,8 @@ en vez de formas no es un guard.** La versión anterior de
 quemados.
 
 Uso: python3 scripts/check_no_secrets.py [ruta ...]   (por defecto deploy/nas)
-Revisa `*.yml`, `*.yaml` y `*.md` al recibir un directorio.
+Revisa `PATRONES` (`*.yml`, `*.yaml`, `*.md`, `*.sh`, `*.example`) al recibir un
+directorio, y las líneas comentadas con el criterio por forma de `.env`.
 Salida 0 = limpio · 1 = hay literales · 2 = no hay ficheros que comprobar.
 """
 
@@ -189,15 +190,20 @@ def revisar(ruta: pathlib.Path) -> list[str]:
     # documentación es justo ése.
     es_yaml = ruta.suffix in (".yml", ".yaml")
     for n, linea in enumerate(ruta.read_text(encoding="utf-8").splitlines(), 1):
-        if linea.lstrip().startswith("#"):
-            continue
+        # Una línea comentada no se ejecuta, pero se publica igual: un
+        # `# CLAVE=valor` olvidado en un `.example` o un `.sh` es una fuga. Se
+        # le aplica sólo el criterio por FORMA de `.env`; el estricto de YAML
+        # dispararía con cualquier comentario que cite una clave.
+        comentada = linea.lstrip().startswith("#")
+        if comentada:
+            linea = linea.lstrip().lstrip("#")
         m = CLAVE_SENSIBLE_ENV.match(linea)
         if m:
             motivo = revisar_linea_env(m.group("clave"), m.group("valor"))
             if motivo is not None:
                 hallazgos.append(f"{ruta}:{n}: {motivo}")
             continue
-        if not es_yaml:
+        if comentada or not es_yaml:
             continue
         m = CLAVE_SENSIBLE.match(linea)
         if m and not es_variable(m.group("valor")):
@@ -226,6 +232,12 @@ def revisar(ruta: pathlib.Path) -> list[str]:
     return hallazgos
 
 
+# Lo que se revisa al recibir un directorio. `.sh` y `*.example` además de
+# YAML y Markdown (A-74): los scripts de despliegue exportan claves y los
+# `.env*.example` son la plantilla que se copia a mano a producción.
+PATRONES = ("*.yml", "*.yaml", "*.md", "*.sh", "*.example")
+
+
 def main(argv: list[str]) -> int:
     raices = [pathlib.Path(a) for a in argv[1:]] or [pathlib.Path("deploy/nas")]
     # `.yaml` y `.md` además de `.yml`: el primero porque un compose puede
@@ -236,11 +248,7 @@ def main(argv: list[str]) -> int:
         {
             f
             for r in raices
-            for f in (
-                (g for p in ("*.yml", "*.yaml", "*.md") for g in r.rglob(p))
-                if r.is_dir()
-                else [r]
-            )
+            for f in ((g for p in PATRONES for g in r.rglob(p)) if r.is_dir() else [r])
         }
     )
     if not ficheros:

@@ -263,10 +263,26 @@ jobs:
           # antes esa ceguera habria dado un CI en verde con el secreto dentro:
           # el orden importaba. La documentacion de este proyecto pega salidas
           # de `grep` sobre `.env.prod`, asi que es donde mas falta vigilar.
-          python3 scripts/check_no_secrets.py deploy/nas docs
-          # `qnap` y `rehearsal.qnap` NO se validan aqui: sus `env_file` son rutas
-          # ABSOLUTAS del NAS (/share/Public/...) que no pueden existir en CI.
-          # Verificado, no supuesto: fallan con "env file ... not found".
+          # A-74 (2026-12-10): ademas los scripts (exportan claves) y las
+          # plantillas `.env*.example`, que se copian a mano a produccion. El
+          # guard lee ya las lineas comentadas con el criterio por forma.
+          python3 scripts/check_no_secrets.py deploy/nas docs scripts backend/scripts \
+            .env.example .env.core.prod.example .env.core.admin.prod.example \
+            .env.core.redis.prod.example backend/.env.prod.example
+          # A-73 (2026-12-10): la topologia que de verdad corre en el NAS y los
+          # composes `qnap` tambien se validan. Sus `env_file` son rutas
+          # ABSOLUTAS del NAS que no existen en CI ("env file ... not found");
+          # `--no-env-resolution` valida el modelo sin abrirlos. El `.resource`
+          # es un override de limites y va combinado con su base.
+          for f in deploy/nas/core.configured.yml deploy/nas/swissjob.configured.yml \
+                   deploy/nas/rehearsal-r5.yml docker-compose.qnap.yml \
+                   docker-compose.rehearsal.qnap.yml; do
+            echo "== $f"
+            docker compose -f "$f" config -q --no-env-resolution
+          done
+          docker compose -f deploy/nas/containerstation-swissjob.yml \
+            -f deploy/nas/containerstation-swissjob.resource.yml \
+            config -q --no-env-resolution
       - name: C7 — el compose base no se reabre a la LAN
         # Un `ports:` sin interfaz vuelve a publicar postgres y redis en 0.0.0.0,
         # y un `${VAR:-clave}` devuelve una contrasena conocida a quien no
@@ -282,3 +298,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
       - run: docker compose build
+      # A-71 (2026-12-10): el compose base construye los Dockerfile de
+      # DESARROLLO. Los de produccion son los que usa `deploy_nas.sh`, y uno que
+      # no compilara se descubria al desplegar. Se construyen igual que alli y
+      # se repite su guard: la imagen del BFF debe traer el usuario `app`
+      # (incidente del 2026-09-24, `unable to find user app`).
+      - name: Imagenes de produccion (BFF y frontend)
+        run: |
+          set -e
+          docker build -f backend/Dockerfile.prod -t ci-backend-prod backend/
+          docker run --rm --entrypoint id ci-backend-prod app
+          docker build -f frontend/Dockerfile.prod -t ci-frontend-prod frontend/

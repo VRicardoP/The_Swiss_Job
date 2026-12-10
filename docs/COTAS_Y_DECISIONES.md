@@ -185,9 +185,9 @@ no tendría ningún par sobre el que actuar.
 > evaluación revalidada bajo lock y publicación por generación de corpus—, así
 > que lo de abajo vale como HISTORIA y **no describe lo que corre**: no hay tres
 > etapas, ni los seis pesos, ni re-ranking LLM. Comprobado el mismo día:
-> `MATCH_SCORE_THRESHOLD` sigue en `config.py` y en el `.env` pero **no tiene
-> ningún lector** (DT-148 B3 lo retira, y con él la línea de
-> `gen_env_example.py` que lo trata como valor de producción). Las cotas
+> `MATCH_SCORE_THRESHOLD` no tenía ningún lector, y DT-148 B3 lo retiró de
+> `config.py` y de `gen_env_example.py` (2026-10-21); a lo sumo sobrevive como
+> línea huérfana de algún `.env` local, sin efecto. Las cotas
 > VIGENTES del matching del núcleo están en DT-144/DT-145 del ledger y en
 > `docs/unificacion/CONTRATOS_FASE_A.md`. Reescribir este bloque con las del
 > núcleo es trabajo de DT-148 F2.
@@ -200,14 +200,14 @@ no tendría ningún par sobre el que actuar.
 | ~~Tamaño de lote de rerank = 10~~ `[I]` — **SIN OBJETO desde el corte (anotado 2026-10-20)** | El motivo sigue siendo cierto (3.728 tokens × `GROQ_CONCURRENCY=2` = 93 % del límite de 8k/min del tramo gratuito), pero **el re-ranking LLM ya no corre**: murió con `job_matcher` el 2026-10-13 y sus 442 líneas en `groq_service` eran código muerto. **RETIRADA de hecho el 2026-10-21** (DT-148 B1, sobre `f1439fc`): el módulo quedó en 80 LOC con `__init__`, `is_available` y `get_chat_response`, y con la rama se fueron `GROQ_RERANK_BATCH_SIZE`, `GROQ_RERANK_TEMPERATURE`, `GROQ_RERANK_MAX_TOKENS` y `GROQ_CACHE_TTL_DAYS`. La fila se queda porque es historia: si alguna vez vuelve el re-ranking LLM, la cota vuelve con él |
 | Alerta de profesor **sobre-inclusiva a propósito** `[I]` — VIGENTE, con fuente nueva (2026-10-20) | «esta alerta es opt-in y su razón de ser es NO perder la vacante». Lo que cambió es de DÓNDE lee: ya no consulta `jobs.category='H'` de la tabla legacy —congelada desde el corte, que la dejó devolviendo cero candidatas EN VERDE durante semanas— sino `GET /v1/vacancies?category=H&since=…` del núcleo (DT-148 A1). El filtro fino de NIVEL primaria sigue siendo local y sigue siendo sobre-inclusivo a propósito |
 
-**Pesos reales del matcher `[V]`** — son **SEIS** factores, no cinco:
+**Pesos reales del matcher `[V]`** — *(HISTÓRICO: el matcher del BFF se retiró)* — eran **SEIS** factores, no cinco:
 
 ```
 embedding 0.35 · salary 0.15 · location 0.10 · recency 0.15 · llm 0.15 · language 0.10
 ```
 
-**Umbral efectivo `[V]`**: `MATCH_SCORE_THRESHOLD` vale **42.0** (`.env`), no el 35.0 del
-default de `config.py`. Al citarlo, cita el `.env`.
+~~**Umbral efectivo**~~ — **SIN OBJETO** (2026-10-21): el setting se retiró con el
+matcher del BFF; el núcleo no usa un umbral de este tipo.
 
 ---
 
@@ -440,9 +440,9 @@ una release que el proceso no sabe nombrar no verifica nada (G9 P2-B). `[V]` —
 | Qué | Estado verificado |
 |---|---|
 | **Rotar `GEMINI_API_KEY`** | ✅ **RIESGO ACEPTADO por decisión expresa del propietario (2026-08-29)**. NO se rotará y **deja de ser bloqueante de nada**: ni del despliegue, ni del cutover, ni del merge a `main`. Lo que sí está cerrado `[V]`: el canal que la publicaba, desde `7ef7d89` (2026-08-26) — verificado en vivo, no hay exposición NUEVA. Lo que queda es lo ya publicado en el journal del host, que cerrar el canal no borra. Alcance real del riesgo: quien tenga acceso al host puede usar la clave contra la cuota de Gemini del propietario; no da acceso a datos del proyecto. **Los auditores NO deben volver a elevarlo**: si aparece en un informe futuro, es una cota aceptada, no un hallazgo |
-| **`core-api` sin healthcheck en producción** | ⚠ **ABIERTO** `[V]`. `docker-compose.prod.yml` y `docker-compose.qnap.yml` definen `core-api` sin bloque `healthcheck:` (comprobado leyendo los dos ficheros). No se tocaron **a propósito**: son de producción y requieren confirmación explícita. El compose base **sí** lo tiene. **Cambio ya redactado y comprobado aplicable** (sin aplicar): `docs/propuesta_g9_composes_prod.patch` |
-| **`RELEASE_SHA` sin hornear en producción** | ⚠ **ABIERTO** `[V]` (auditoría G9 P2-B). `ae7fbf2` añadió el build arg SOLO a `docker-compose.yml`. `docker-compose.prod.yml` construye la imagen del core **sin `args:`**, así que en el NAS hornea el default `unknown` del Dockerfile; `docker-compose.qnap.yml` ni siquiera construye (imágenes por `docker load`), de modo que el SHA depende de cómo se construyó la imagen que se carga. Consecuencia: el paso de verificación «todos publican el mismo SHA» se satisfacía trivialmente entre `unknown`s. Desde G9 las sondas responden `authoritative: false` con `release: unknown`, así que el defecto **se ve** en vez de aprobar en silencio. El arreglo de fondo va en el mismo `docs/propuesta_g9_composes_prod.patch`: build arg en prod + nota del `docker save` en qnap |
-| **El NAS** | ⚠ **DESACTUALIZADO** `[I]`. Corre imágenes anteriores a toda la jornada del 2026-08-27. Cuando se suban las imágenes nuevas **habrá que aplicar allí la MISMA canonización, en el MISMO despliegue**: el código nuevo emite ya la identidad canónica, y una cosecha con código nuevo sobre datos sin canonizar es pérdida silenciosa + duplicación a la vez (ver el encabezado de `backend/scripts/g3_canonizacion_identidad_arbeitnow_jobgether.sql`). Los dos scripts del repo terminan en `ROLLBACK`; hay que cambiar esa línea a `COMMIT` sobre una copia |
+| **`core-api` sin healthcheck en producción** | ✅ **CERRADO** (comprobado el 2026-09-24 y otra vez el 2026-12-10): `prod` y `qnap` llevan healthcheck de `core-api` contra `/v1/ready`. |
+| **`RELEASE_SHA` sin hornear en producción** | ✅ **CERRADO**: `docker-compose.prod.yml` hornea `RELEASE_SHA` como build arg, `scripts/deploy_nas.sh` construye con el SHA exacto de `github/main` y `check_core_release.py` verifica que la release sea nombrable. |
+| **El NAS** | ✅ **SUPERADO**: el NAS corre el núcleo y el BFF de producción (`point5-9f2bf4b` / `point5-7d117f5` al 2026-12-10); la canonización se aplicó en el corte del punto 4. |
 | **Carga y congelado de la cohorte de dedup** | 🔄 **EN CURSO** por otro agente al cierre de esta pasada. `jobhunt.labeled_dedup_cohorts` estaba **vacía** al medirlo `[V]`. **Resultado no documentado aquí: no se conocía al escribir esto.** Va DESPUÉS de la canonización, que ya está hecha, así que el bloqueo que lo retenía ha desaparecido |
 
 ---

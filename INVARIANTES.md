@@ -60,7 +60,7 @@ afirmación sin prueba.
 | I-C1 | Los 3 servicios del núcleo corren la imagen a la que resuelve el compose, `/v1/ready` dice `ready` y la release es nombrable | `python3 scripts/check_core_release.py` | código **0** | **Ejecutado en vivo el 2026-09-27**: con la base en `core0052` y los contenedores en la imagen anterior devolvió 1 y nombró los tres servicios y el 503 de `/v1/ready` |
 | I-C2 | Ningún puerto se publica fuera de loopback, ninguna contraseña va como defecto, y redis exige contraseña | `python3 scripts/check_compose_exposure.py` | código **0** | Poner `0.0.0.0` en un puerto del compose → 1 |
 | I-C3 | Las migraciones del BFF están al día | `docker compose exec -T backend alembic current` | `f4c9b2e7a108 (head)` | Crear una revisión y no aplicarla → deja de decir `(head)` |
-| I-C4 | Las migraciones del núcleo están al día | `docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm core-migrate python -m jobhunt_core.migrate` | «al día (head)», hoy `core0052` | Igual que I-C3 |
+| I-C4 | Las migraciones del núcleo están al día | `docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm core-migrate python -m jobhunt_core.migrate` | «al día (head)», hoy `core0063` (2026-12-10; la cadena final no va en orden numérico: `core0059 → 0062 → 0061 → 0060 → 0063`) | Igual que I-C3 |
 
 > **I-C1 encontró deriva real dos veces**: la primera en producción (A19-21, el
 > compose apuntaba a un build de 19 días antes), la segunda en local el mismo día en
@@ -119,9 +119,11 @@ puede fijar es que no vuelvan los patrones que costaban caro.
 Entradas que **todavía no se pueden expresar** como comando + valor esperado. Cada
 una es una tarea, no una excusa:
 
-- **Nada avisa de un contenedor PARADO** (A19-17). El 2026-09-23 se pararon los 42
-  del NAS y `unless-stopped` no levantó ninguno. Hace falta un supervisor antes de
-  que esto pueda ser un invariante.
+- ~~**Nada avisa de un contenedor PARADO** (A19-17).~~ Ya es invariante: I-G4. El
+  supervisor corre por el cron del QTS cada 5 min y detecta los 14 contenedores
+  esperados. **Pero no avisa a nadie**: el correo del QTS da `invalid_grant` y la
+  reautorización está en espera por decisión del propietario, así que una caída
+  sólo queda en su registro (`…/swissjob-supervisor/supervisor/`).
 - **La carga del NAS** (A19-25). Medido el 2026-09-27: 0 % de inactividad, 16 de 23
   contenedores con comprobación de salud y ocho cada 5-10 s. No hay umbral honesto
   que fijar mientras la causa no se resuelva.

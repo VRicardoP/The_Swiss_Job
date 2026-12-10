@@ -8,8 +8,9 @@
 > producción, qué queda, en qué orden y qué trampas ya se pisaron**, para no
 > reconstruirlo leyendo catorce actas.
 >
-> Última actualización: **2026-10-21**. Secciones A, B y E1 cerradas y
-> desplegadas; A18-01 cerrada y desplegada; C, D, E2-E9 y F3 abiertas.
+> Última actualización: **2026-10-21** (corregido el 2026-12-10). Secciones A,
+> B y E1 cerradas y desplegadas; A18-01 cerrada y desplegada; C, D, E5-E9 y F3
+> abiertas (E2-E4 cerradas el 2026-12-09, `846c68c`).
 >
 > ⚠ **AVISO DEL 2026-11-02 — NO EJECUTES ESTE PLAN SIN LEER ESTO.** La auditoría
 > `../audits/AUDITORIA_2026-11-02.md` verificó los quince puntos de C y D
@@ -39,9 +40,9 @@
 >    punto**. Y la fila de `FilterPanel` de **D7 está CADUCA** (A11 ya retiró el
 >    desplegable; `useState` no está en el fichero y `getSources` no existe).
 >
-> **Y el §4 de este fichero afirma que `matching.py` es «el único fichero del
-> repo con mantenibilidad C». Es falso**: `harvest/providers/native_json.py` es
-> C (8,07), medido con radon 6.0.1. Eso contradice la premisa de D1.
+> **(2026-11-02)** `harvest/providers/native_json.py` era C (8,07) y
+> contradecía la premisa de D1. **Re-medido el 2026-12-10: B (9,07).**
+> `matching.py` vuelve a ser el único fichero de producción con MI C (0,35).
 >
 > **Orden revisado:** **C3 antes que D1** — son **5** bloques de tenencia (no 4;
 > el quinto en `v1.py:713-719`), el helper los cubre todos, no depende de D1 y es
@@ -68,7 +69,7 @@
 De los seis bloques del plan (A bugs, B código muerto, C duplicación, D
 responsabilidad única, E consistencia, F documentación) están **cerrados A, B,
 E1, F1, F2 y la reapertura A18-01**, todos verificados ejecutando contra
-producción; quedan **C entera, D entera, E2-E9 y F3**, más dos decisiones del
+producción; quedan **C entera, D entera, E5-E9 y F3**, más dos decisiones del
 propietario.
 
 ---
@@ -87,8 +88,9 @@ propietario.
 | Frontend | **63 passed**, eslint limpio |
 | Contenedores del núcleo en producción | **TRES workers** (`-worker-r5`, `-harvest-worker-r5`, `-ops-worker-r5`) + `core-api` |
 
-`/v1/ready` debe responder
-`{"status":"ready","alembic":"core0057","release":"6efebe5","authoritative":true}`.
+`/v1/ready` debe responder `status: ready`, `alembic` = cabeza vigente
+(`core0063` al 2026-12-10), `release` = SHA de la etiqueta de
+`deploy/nas/core.configured.yml` y `authoritative: true`.
 Si `authoritative` es `false`, alguien dejó puesto el override de desarrollo.
 
 **El BFF y el frontend van en un SHA distinto del núcleo A PROPÓSITO**:
@@ -118,13 +120,13 @@ mediciones, están en `DEUDA_TECNICA.md` §DT-148.
 
 ### Orden, y el motivo del orden
 
-1. **D1** — partir `jobhunt_core/matching.py` (2.684 LOC, diez
-   responsabilidades, **el único fichero del repo con mantenibilidad C**).
+1. **D1** — partir `jobhunt_core/matching.py` (2.707 LOC al 2026-12-10, diez
+   responsabilidades, **el único fichero de producción con mantenibilidad C**).
    Va primero **porque C2-C5 tocan ficheros que D1 va a mover**: hacerlo al
    revés es trabajo doble. Riesgo medio: es el motor de matching y arrastra
    re-apuntar ~19 parches de monkeypatch. NO baja LOC — saca el fichero del
    grado C.
-2. **D3** — `RawListingSink` (1.337 LOC, `handle` de 190 líneas, ocho
+2. **D3** — `RawListingSink` (~1.390 LOC de clase, `handle` de ~195 líneas y CC 21 al 2026-12-10, ocho
    responsabilidades). Independiente de D1.
 3. **C1** — transporte HTTP de la cosecha copiado nueve veces (~410 LOC). El
    de mayor retorno inmediato y menor riesgo si se prefiere empezar por algo
@@ -135,7 +137,7 @@ mediciones, están en `DEUDA_TECNICA.md` §DT-148.
 4. **C2-C5** (núcleo), después de D1.
 5. **C6-C7** (BFF), **C8 + D7** (frontend), **D2** (tras D1), **D4-D6**.
 6. **E2-E9** — bajas. E7 es rendimiento menor; E6 es política, no refactor.
-7. **B5 pasos 3-4** — reorganización pura: reagrupar los 18 `provision_*.py`
+7. **B5 pasos 3-4** — reorganización pura: reagrupar los 19 `provision_*.py`
    en un subpaquete y mudar las sondas de un solo uso. **Se dejó fuera a
    propósito**: cambia rutas citadas en un runbook operativo
    (`DT144_RELEVO.md`) por cero efecto en producción.
@@ -143,9 +145,8 @@ mediciones, están en `DEUDA_TECNICA.md` §DT-148.
 
 ### Lo abierto que un usuario nota hoy
 
-- **Segunda mitad de A18-03**: `WatchlistPage` no consume `isError`, así que un
-  fallo de red se lee como «aún no hay vacantes en la watchlist». Un error
-  disfrazado de vacío. Es pequeño y visible: buen primer bocado.
+- ~~**Segunda mitad de A18-03**~~ — cerrada por A-31 (DT-149): el fallo de red
+  ya no se pinta como vacío.
 - **Reescritura de la sección 3 de COTAS**, que quedó de F2.
 
 ### Fuera de DT-148
@@ -153,9 +154,9 @@ mediciones, están en `DEUDA_TECNICA.md` §DT-148.
 - **DT-146 (JSearch)**: ABIERTO, deshabilitado, con sus gates sin cumplir.
 - **DT-147**: desplegado; sólo falta observar los primeros ciclos naturales.
 - **Las cinco tablas `shadow_*` pequeñas** (1,5 MB) son candidatas a un punto
-  propio. **`shadow_change_log` (216 MB) NO**: `erasure.py:180` la bloquea y
-  machaca en `scrub_capture`, parte del camino de borrado GDPR. Agruparlas por
-  el prefijo del nombre sería el error.
+  propio (`cycle_metrics`, `projection_batches`, `capture_state`,
+  `gate_attestations`, `declared_downtime`). `shadow_change_log` se retiró con
+  `core0063` (D3 del plan de eficiencia, 2026-11-26) junto con `scrub_capture`.
 
 ---
 
@@ -203,16 +204,18 @@ docker run --rm -v "$PWD:/repo" -w /repo swissjob-lint:0.15.14 \
 
 ### Los nueve checks del CI, en local, antes de pedir el merge
 
-`main` está protegida: PR obligatorio + 9 checks, y `gh` NO está instalado ni
-hay token. El merge lo hace el propietario, así que los nueve se comprueban
-aquí primero para que no sea una apuesta:
+`main` está protegida: PR obligatorio + 9 checks. `gh` está instalado y
+autenticado, y desde el 2026-11-26 el ejecutor puede fusionar con CI verde. Los
+nueve se comprueban aquí primero para que no sea una apuesta:
 
 ```bash
 python3 scripts/check_source_ownership.py                     # source-ownership
-docker compose exec -T backend sh -c "ruff check --no-cache . && ruff format --check --no-cache ."
+.venv/bin/ruff check --no-cache backend && .venv/bin/ruff format --check --no-cache backend
 docker run --rm -v "$PWD:/repo" -w /repo swissjob-lint:0.15.14 \
   sh -c "ruff check --no-cache scripts docs tools && ruff format --check --no-cache scripts docs tools"
-docker compose exec -T backend python -m pytest tests/ -q      # backend-test
+# backend-test: venv nativo, como el CI (ver CLAUDE.md: PATH, URLs a 5435/6380
+# y ALLOW_DEV_CREDENTIALS=true). La imagen no trae pytest (A-65).
+(cd backend && ../.venv/bin/python -m pytest tests/ -q -p no:cacheprovider)
 docker compose exec -T backend alembic check
 cd frontend && npm run lint && npx vitest run && cd ..         # frontend-lint/test
 # core-lint + core-test: ver arriba

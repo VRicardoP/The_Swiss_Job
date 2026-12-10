@@ -140,3 +140,34 @@ def test_alias_de_red_en_lista_no_es_un_hallazgo(tmp_path: Path):
         "        aliases:\n        - swissjob-core-api-r5\n    - swissjob-r5_core-net\n"
     )
     assert revisar(compose) == []
+
+
+# --- Líneas comentadas y ficheros `.sh` / `.example` (A-74) ----------------
+#
+# Control negativo: con el `continue` de las líneas comentadas que había antes,
+# el primer test falla; y sin `*.sh`/`*.example` en `PATRONES`, el último no
+# encuentra ficheros y `main` devuelve 2.
+
+
+def test_credencial_en_linea_comentada_es_un_hallazgo(tmp_path: Path):
+    plantilla = tmp_path / ".env.example"
+    plantilla.write_text("# REDIS_PASSWORD=Xk9vQ2pLm7RtZ4wB\n")
+    assert revisar(plantilla) == [f"{plantilla}:1: REDIS_PASSWORD lleva un literal"]
+
+
+def test_comentarios_que_citan_claves_no_son_hallazgos(tmp_path: Path):
+    compose = tmp_path / "compose.yml"
+    compose.write_text(
+        "# Pon POSTGRES_PASSWORD=<tu-clave> en el .env\n"
+        "# REDIS_PASSWORD: lo inyecta el .env del NAS\n"
+        "# SECRET_KEY: str = ''\n"
+    )
+    assert revisar(compose) == []
+
+
+def test_main_revisa_scripts_y_plantillas(tmp_path: Path):
+    from check_no_secrets import main
+
+    (tmp_path / "deploy.sh").write_text('export API_TOKEN="Ab3dEf6hIj9kLm2n"\n')
+    (tmp_path / ".env.example").write_text("SMTP_PASSWORD=\n")
+    assert main(["check_no_secrets.py", str(tmp_path)]) == 1
