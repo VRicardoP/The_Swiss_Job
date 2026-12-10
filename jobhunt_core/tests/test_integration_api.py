@@ -1697,6 +1697,36 @@ def test_idempotency_purge_removes_expired_only(db):
     assert asyncio.run(count_live()) == 1  # la viva sobrevive
 
 
+def test_idempotency_purge_is_bounded_per_pass(db, monkeypatch):
+    """A-42: la purga horaria va acotada; lo que sobra cae en la pasada siguiente."""
+    from jobhunt_core.config import settings
+    from jobhunt_core.tasks.idempotency import purge_expired_task
+
+    factory, created = db
+    _seed_writable(factory, created)
+    cid = created["consumers"][0]
+
+    async def seed_expired():
+        async with factory() as s:
+            for key in ("old-1", "old-2"):
+                await s.execute(
+                    sa.text(
+                        "INSERT INTO idempotency_records "
+                        "(consumer_id, key, route, request_hash, response, expires_at) "
+                        "VALUES (:c, :k, 'PUT /v1/x', 'h', '{}'::jsonb, "
+                        "now() - interval '1 hour')"
+                    ),
+                    {"c": cid, "k": key},
+                )
+            await s.commit()
+
+    asyncio.run(seed_expired())
+    monkeypatch.setattr(settings, "CORE_RETENTION_MAX_ROWS", 1)
+    assert purge_expired_task.apply().result["deleted"] == 1
+    assert purge_expired_task.apply().result["deleted"] == 1
+    assert purge_expired_task.apply().result["deleted"] == 0
+
+
 def test_idempotency_same_key_replays_without_reexecution(db):
     """Idempotency-Key: el reintento con la MISMA key y MISMO cuerpo devuelve
     la respuesta GUARDADA sin re-ejecutar el handler — probado con una
