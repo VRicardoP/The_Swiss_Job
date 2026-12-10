@@ -193,13 +193,7 @@ async def run_scope(
                 await session.rollback()
                 logger.info("scope %s: deshabilitado durante el run, skipped", scope_id)
                 return ScopeRunResult(scope_id=scope_id, status="skipped")
-            stale_reason = None
-            if locked.cursor != snapshot:
-                stale_reason = "cursor avanzado por otro run"
-            elif locked.source_name != provider.name:
-                stale_reason = f"fuente re-apuntada a {locked.source_name!r}"
-            elif provider.params_fingerprint(locked.params or {}) != fingerprint:
-                stale_reason = "parámetros semánticos cambiados durante el fetch"
+            stale_reason = _stale_reason(locked, snapshot, provider, fingerprint)
             if stale_reason:
                 # Abortar SIN pisar (no es fallo de la fuente: no cuenta backoff).
                 await session.rollback()
@@ -248,52 +242,15 @@ async def run_scope(
             # contesta `[]` son indistinguibles, y sellarlo cerraría la fuente
             # entera.
             exhaustive = result.complete and result.exhaustive and bool(result.listings)
-            blocks = (
-                await session.execute(
-                    sa.text(
-                        "INSERT INTO source_scope_state "
-                        "(scope_id, cursor, last_complete_at, consecutive_failures, "
-                        " consecutive_blocks, last_blocked_at, exhaustive_sweep_at) "
-                        "VALUES (:sid, CAST(:cur AS jsonb), "
-                        "CASE WHEN :complete THEN now() END, "
-                        "CASE WHEN :failed THEN 1 ELSE 0 END, "
-                        "CASE WHEN :blocked THEN 1 ELSE 0 END, "
-                        "CASE WHEN :blocked THEN now() END, "
-                        "CASE WHEN :exhaustive THEN ARRAY[now()] "
-                        "ELSE '{}'::timestamptz[] END) "
-                        "ON CONFLICT (scope_id) DO UPDATE SET "
-                        "cursor = EXCLUDED.cursor, "
-                        "exhaustive_sweep_at = CASE WHEN :exhaustive THEN "
-                        "  (ARRAY[now()] || source_scope_state.exhaustive_sweep_at)"
-                        "  [1:CAST(:keep AS int)] "
-                        "ELSE source_scope_state.exhaustive_sweep_at END, "
-                        "last_complete_at = CASE WHEN :complete THEN now() "
-                        "ELSE source_scope_state.last_complete_at END, "
-                        "consecutive_failures = CASE WHEN :complete THEN 0 "
-                        "WHEN :failed THEN source_scope_state.consecutive_failures + 1 "
-                        "ELSE source_scope_state.consecutive_failures END, "
-                        # Una cosecha COMPLETA es la prueba de que el portal ya no
-                        # nos bloquea: el contador de bloqueos vuelve a cero aquí
-                        # (un barrido parcial no lo demuestra) y un parcial
-                        # BLOQUEADO lo incrementa.
-                        "consecutive_blocks = CASE WHEN :complete THEN 0 "
-                        "WHEN :blocked THEN source_scope_state.consecutive_blocks + 1 "
-                        "ELSE source_scope_state.consecutive_blocks END, "
-                        "last_blocked_at = CASE WHEN :blocked THEN now() "
-                        "ELSE source_scope_state.last_blocked_at END "
-                        "RETURNING consecutive_blocks"
-                    ),
-                    {
-                        "sid": scope_id,
-                        "cur": json.dumps(new_cursor),
-                        "complete": result.complete,
-                        "failed": failed,
-                        "blocked": blocked,
-                        "exhaustive": exhaustive,
-                        "keep": EXHAUSTIVE_SWEEPS,
-                    },
-                )
-            ).scalar_one()
+            blocks = await _upsert_scope_state(
+                session,
+                scope_id,
+                new_cursor,
+                complete=result.complete,
+                failed=failed,
+                blocked=blocked,
+                exhaustive=exhaustive,
+            )
             if blocked and blocks >= int(settings.CORE_HARVEST_BLOCK_THRESHOLD):
                 # Mismo portero que en el camino que lanza, y en la MISMA
                 # transacción que ya tiene el scope bloqueado y la
@@ -332,6 +289,76 @@ async def run_scope(
             error=result.error[:200] if result.error else None,
             detail=result.next_cursor.get(ADMISSION_CURSOR_KEY, {}),
         )
+
+
+def _stale_reason(locked, snapshot, provider: BaseProvider, fingerprint) -> str | None:
+    """Por qué la fila bloqueada ya no es la que se leyó antes del fetch, o None."""
+    if locked.cursor != snapshot:
+        return "cursor avanzado por otro run"
+    if locked.source_name != provider.name:
+        return f"fuente re-apuntada a {locked.source_name!r}"
+    if provider.params_fingerprint(locked.params or {}) != fingerprint:
+        return "parámetros semánticos cambiados durante el fetch"
+    return None
+
+
+async def _upsert_scope_state(
+    session,
+    scope_id: str,
+    cursor: dict,
+    *,
+    complete: bool,
+    failed: bool,
+    blocked: bool,
+    exhaustive: bool,
+) -> int:
+    """Persiste cursor y contadores del scope; devuelve `consecutive_blocks`."""
+    return (
+        await session.execute(
+            sa.text(
+                "INSERT INTO source_scope_state "
+                "(scope_id, cursor, last_complete_at, consecutive_failures, "
+                " consecutive_blocks, last_blocked_at, exhaustive_sweep_at) "
+                "VALUES (:sid, CAST(:cur AS jsonb), "
+                "CASE WHEN :complete THEN now() END, "
+                "CASE WHEN :failed THEN 1 ELSE 0 END, "
+                "CASE WHEN :blocked THEN 1 ELSE 0 END, "
+                "CASE WHEN :blocked THEN now() END, "
+                "CASE WHEN :exhaustive THEN ARRAY[now()] "
+                "ELSE '{}'::timestamptz[] END) "
+                "ON CONFLICT (scope_id) DO UPDATE SET "
+                "cursor = EXCLUDED.cursor, "
+                "exhaustive_sweep_at = CASE WHEN :exhaustive THEN "
+                "  (ARRAY[now()] || source_scope_state.exhaustive_sweep_at)"
+                "  [1:CAST(:keep AS int)] "
+                "ELSE source_scope_state.exhaustive_sweep_at END, "
+                "last_complete_at = CASE WHEN :complete THEN now() "
+                "ELSE source_scope_state.last_complete_at END, "
+                "consecutive_failures = CASE WHEN :complete THEN 0 "
+                "WHEN :failed THEN source_scope_state.consecutive_failures + 1 "
+                "ELSE source_scope_state.consecutive_failures END, "
+                # Una cosecha COMPLETA es la prueba de que el portal ya no
+                # nos bloquea: el contador de bloqueos vuelve a cero aquí
+                # (un barrido parcial no lo demuestra) y un parcial
+                # BLOQUEADO lo incrementa.
+                "consecutive_blocks = CASE WHEN :complete THEN 0 "
+                "WHEN :blocked THEN source_scope_state.consecutive_blocks + 1 "
+                "ELSE source_scope_state.consecutive_blocks END, "
+                "last_blocked_at = CASE WHEN :blocked THEN now() "
+                "ELSE source_scope_state.last_blocked_at END "
+                "RETURNING consecutive_blocks"
+            ),
+            {
+                "sid": scope_id,
+                "cur": json.dumps(cursor),
+                "complete": complete,
+                "failed": failed,
+                "blocked": blocked,
+                "exhaustive": exhaustive,
+                "keep": EXHAUSTIVE_SWEEPS,
+            },
+        )
+    ).scalar_one()
 
 
 def _provider_cursor(

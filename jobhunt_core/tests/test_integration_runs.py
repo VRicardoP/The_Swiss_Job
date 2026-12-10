@@ -930,7 +930,7 @@ def test_heartbeat_abort_does_not_swallow_a_concurrent_external_cancel(db, monke
         try:
             async with runs.scope_heartbeat(factory, run_id, scope_a, tok):
                 await asyncio.sleep(5)
-        except BaseException as exc:  # noqa: BLE001 — se comprueba el TIPO exacto abajo
+        except BaseException as exc:  # se comprueba el TIPO exacto abajo
             raised = exc
         # CancelledError, NO LeaseLostError: el apagado no puede quedar tragado...
         assert isinstance(raised, asyncio.CancelledError)

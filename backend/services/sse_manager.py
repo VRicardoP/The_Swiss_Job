@@ -84,7 +84,7 @@ class SSEManager:
         try:
             await pubsub.punsubscribe()
             await pubsub.aclose()
-        except Exception:  # noqa: BLE001 — cerrar una conexión rota no puede fallar
+        except Exception:  # cerrar una conexión rota no puede fallar
             logger.debug("SSE pub/sub: cierre con error (ignorado)", exc_info=True)
 
     # --- Connection management ---

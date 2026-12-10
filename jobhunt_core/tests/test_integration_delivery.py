@@ -1179,7 +1179,7 @@ def test_g5_un_veneno_no_arrastra_a_dead_letter_a_sus_vecinos_entregados(
 
     def transporte_venenoso(dest, event):
         if event["event_id"] == str(veneno):
-            raise BaseException("OOM: el payload tumba al dispatcher")  # noqa: TRY002
+            raise BaseException("OOM: el payload tumba al dispatcher")
         inbox.transport(dest, event)
 
     def _caducar_leases():
