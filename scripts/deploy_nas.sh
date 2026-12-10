@@ -201,6 +201,11 @@ if "$SERVICIO" in {"bff", "worker"}:
     contenido = re.sub(r"(?m)^volumes:\n(?=\s*\Z)", "", contenido)
     if "swissjob_hfcache" in contenido or "/home/app/.cache/huggingface" in contenido:
         sys.exit("ABORTA: no se pudo retirar la caché local HuggingFace del Compose")
+if "$SERVICIO" == "core":
+    # #49: desde D5 el núcleo no emite nada a portfolio (CONSUMED_TYPES vacío)
+    # y el 2026-12-10 no quedaba ninguna entrega pendiente; el destino sobra.
+    # Idempotente: sin la entrada no cambia nada.
+    contenido = re.sub(r'\{"portfolio": "[^"]*",\s*', "{", contenido)
 lineas = contenido.splitlines()
 salida = []
 actual = None
