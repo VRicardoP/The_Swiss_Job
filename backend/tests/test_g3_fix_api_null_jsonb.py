@@ -58,12 +58,12 @@ async def _call(coro, what: str):
 
 async def _poison(db: AsyncSession, table: str, column: str) -> None:
     """Envenena una columna JSONB con `'null'::jsonb`, como hacía el PUT."""
-    await db.execute(text(f"UPDATE {table} SET {column} = 'null'::jsonb"))  # noqa: S608
+    await db.execute(text(f"UPDATE {table} SET {column} = 'null'::jsonb"))
     await db.commit()
 
 
 async def _jsonb_typeof(db: AsyncSession, table: str, column: str) -> list[str]:
-    rows = await db.execute(text(f"SELECT jsonb_typeof({column}) FROM {table}"))  # noqa: S608
+    rows = await db.execute(text(f"SELECT jsonb_typeof({column}) FROM {table}"))
     return [r[0] for r in rows.all()]
 
 

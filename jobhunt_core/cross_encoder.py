@@ -168,7 +168,7 @@ class _OnnxEngine:
         return out
 
 
-def set_engine_factory(factory) -> None:  # noqa: D401
+def set_engine_factory(factory) -> None:
     """Inyección para tests (None restaura el motor real). El stub debe
     exponer predict(list[tuple[str, str]]) -> list[float] (logits)."""
     global _engine_factory

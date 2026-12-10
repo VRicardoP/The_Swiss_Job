@@ -80,7 +80,7 @@ async def list_suggestions(
     valid_statuses = {"pending", "approved", "rejected", "all"}
     if status_filter not in valid_statuses:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"status_filter debe ser uno de: {', '.join(valid_statuses)}",
         )
 

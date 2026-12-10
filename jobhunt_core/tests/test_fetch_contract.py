@@ -75,7 +75,7 @@ def _sweep(name: str, status: int, monkeypatch):
 
     try:
         return asyncio.run(run()), None, requests
-    except Exception as exc:  # noqa: BLE001 — clasificarla ES el contrato
+    except Exception as exc:  # clasificarla ES el contrato
         return None, exc, requests
 
 
