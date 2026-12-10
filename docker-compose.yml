@@ -1,6 +1,6 @@
 services:
   postgres:
-    # B-01 (CDC sombra): imagen custom pgvector+wal2json y wal_level=logical
+    # B-01 (CDC sombra, retirada): imagen pgvector (wal2json fuera, A-72) y wal_level=logical
     # (cambio CONFIRMADO por el propietario 2026-07-24, con ventana de
     # reinicio — wal_level no es recargable).
     build:
@@ -10,6 +10,7 @@ services:
     # database children: an unrelated exit can otherwise trigger crash recovery.
     init: true
     container_name: swissjob-postgres
+    restart: unless-stopped  # A-79: sin él, tras reiniciar el host no vuelve
     command: -c wal_level=logical -c max_replication_slots=4 -c max_wal_senders=4
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-swissjob}
@@ -38,6 +39,7 @@ services:
     # devolver NOAUTH y dejaría el servicio eternamente «unhealthy».
     image: redis:7-alpine
     container_name: swissjob-redis
+    restart: unless-stopped  # A-79: sin él, tras reiniciar el host no vuelve
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD es obligatorio (ver .env.example)}
     command:
@@ -60,6 +62,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: swissjob-backend
+    restart: unless-stopped  # A-79: sin él, tras reiniciar el host no vuelve
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${HOST_BACKEND_PORT:-8002}:8000"
     volumes:
@@ -208,6 +211,7 @@ services:
         RELEASE_SHA: ${RELEASE_SHA:-unknown}
     image: swissjob-core:dev
     container_name: swissjob-core-api
+    restart: unless-stopped  # A-79: sin él, tras reiniciar el host no vuelve
     command: uvicorn jobhunt_core.api.main:app --host 0.0.0.0 --port 8000
     ports:
       # 8003: puerto dedicado del core (plan §21) — sin colisión con 8001/8002/5174/5435/6380.
@@ -278,6 +282,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: swissjob-frontend
+    restart: unless-stopped  # A-79: sin él, tras reiniciar el host no vuelve
     ports:
       - "${HOST_FRONTEND_PORT:-5174}:5173"
     volumes:

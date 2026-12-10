@@ -18,6 +18,8 @@ import math
 import os
 import threading
 
+from jobhunt_core.config import settings
+
 logger = logging.getLogger(__name__)
 
 INPUT_VERSION = "v1"
@@ -25,7 +27,7 @@ INPUT_VERSION = "v1"
 # receta versionada. "torch-cpu" (por defecto) o "onnx-cpu" (NAS: paridad
 # 6e-06 probada en DEV_P7_BENCH_NAS_2026-09-04; requiere onnxruntime en la
 # imagen y un artefacto exportado con model.onnx[.data]).
-BACKEND = os.environ.get("CE_BACKEND", "torch-cpu")
+BACKEND = settings.CE_BACKEND
 
 # Activaciones FIJAS y MONÓTONAS (el orden del modelo se conserva siempre;
 # solo cambia la escala del score persistido). sigmoid_t4 = σ(logit/4) existe

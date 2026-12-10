@@ -34,6 +34,13 @@ class CoreSettings(BaseSettings):
     # guardas en silencio — la configuración no valida (rev. #3).
     CORE_ENV: Literal["dev", "prod"] = "dev"
 
+    # Backend de inferencia del cross-encoder (A-67): es parte de la CLAVE del
+    # motor y de la receta, y `matching.py` rechaza una receta con otro backend.
+    # Se queda con el defecto histórico; en el NAS el único viable es onnx-cpu
+    # (`requirements.txt`), así que promover una política CE exige fijarlo ahí.
+    # Literal: un valor mal escrito no arranca en vez de fallar al puntuar.
+    CE_BACKEND: Literal["torch-cpu", "onnx-cpu"] = "torch-cpu"
+
     # Postgres COMPARTIDO con el legacy, pero esquema propio + rol de mínimo
     # privilegio (el rol del core no tiene grants sobre `public`).
     CORE_DATABASE_URL: str = f"postgresql+asyncpg://jobhunt_core:{_DEV_PASSWORD}@postgres:5432/swissjobhunter"
