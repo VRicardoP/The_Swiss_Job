@@ -51,3 +51,14 @@ def test_la_fraccion_de_alerta_de_fechas_es_una_fraccion():
         ).CORE_HARVEST_MISSING_DATE_ALERT_RATIO
         == 0.9
     )
+
+
+def test_ce_backend_se_lee_de_su_variable_y_rechaza_lo_desconocido(monkeypatch):
+    """A-67: antes era `os.environ.get` en tiempo de import, fuera de
+    `CoreSettings`. La variable conserva su nombre (`CE_BACKEND`) y un valor
+    mal escrito no arranca, en vez de fallar al puntuar la primera receta."""
+    assert Settings().CE_BACKEND == "torch-cpu"
+    monkeypatch.setenv("CE_BACKEND", "onnx-cpu")
+    assert Settings().CE_BACKEND == "onnx-cpu"
+    with pytest.raises(ValidationError):
+        Settings(CE_BACKEND="onnx")

@@ -1,5 +1,3 @@
-import os
-
 from celery import Celery
 from celery.signals import after_setup_logger, after_setup_task_logger
 
@@ -34,9 +32,7 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_soft_time_limit=300,
     task_time_limit=360,
-    # Recicla el hijo prefork cada 200 tareas para acotar fugas.
-    worker_max_tasks_per_child=int(os.getenv("CELERY_MAX_TASKS_PER_CHILD", "200"))
-    or None,
+    worker_max_tasks_per_child=settings.CELERY_MAX_TASKS_PER_CHILD or None,
 )
 
 celery_app.conf.include = [
