@@ -308,7 +308,10 @@ def dispatch_native_task(
                     "scope_id": scope_id,
                     "run_key": f"native:{cadence_hours}h:{window}:{scope_id}",
                 },
-                expires=21600,
+                # A-41: caduca con SU cadencia. Con 6 h fijas, un scope de 12 o
+                # 24 h no atendido a tiempo se descartaba en silencio hasta la
+                # ventana siguiente.
+                expires=cadence_hours * 3600,
             )
     except Exception as exc:
         raise self.retry(

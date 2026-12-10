@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from jobhunt_core.celery_app import celery_app
 from jobhunt_core.harvest.types import ScopeRunResult
 from jobhunt_core.tasks import harvest
@@ -68,10 +70,24 @@ def test_dispatch_sends_independent_scope_tasks_with_stable_keys(monkeypatch):
                 "scope_id": sid,
                 "run_key": f"native:6h:2026-09-20T00:00:00+00:00:{sid}",
             },
-            "expires": 21600,
+            "expires": 6 * 3600,
         }
         for sid in ["one", "two"]
     ]
+
+
+@pytest.mark.parametrize("cadence", [12, 24])
+def test_dispatch_expires_with_its_own_cadence(monkeypatch, cadence):
+    """A-41: con 6 h fijas, un scope de 12/24 h se descartaba antes de tiempo."""
+    monkeypatch.setattr(
+        harvest, "_enabled_native_scope_ids", AsyncMock(return_value=["one"])
+    )
+    submit = Mock()
+    monkeypatch.setattr(harvest.run_scope_task, "apply_async", submit)
+    harvest.dispatch_native_task.apply(
+        kwargs={"cadence_hours": cadence, "window": "2026-09-20T00:00:00+00:00"}
+    )
+    assert submit.call_args.kwargs["expires"] == cadence * 3600
 
 
 def test_native_worker_threads_the_stable_key_to_claim(monkeypatch):
