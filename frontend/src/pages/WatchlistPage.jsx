@@ -25,15 +25,15 @@ import {
 
 // State machine de candidatura — orden y etiquetas.
 const STATES = [
-  { id: "detected",         label: "Detectado",     tone: "bg-ink-200" },
-  { id: "reviewed",         label: "Revisado",      tone: "bg-info" },
-  { id: "drafted",          label: "Borrador",      tone: "bg-warning" },
-  { id: "sent",             label: "Enviado",       tone: "bg-info" },
-  { id: "awaiting",         label: "Esperando",     tone: "bg-warning" },
+  { id: "detected",         label: "Detected",      tone: "bg-ink-200" },
+  { id: "reviewed",         label: "Reviewed",      tone: "bg-info" },
+  { id: "drafted",          label: "Draft",         tone: "bg-warning" },
+  { id: "sent",             label: "Sent",          tone: "bg-info" },
+  { id: "awaiting",         label: "Awaiting",      tone: "bg-warning" },
   { id: "followup_due",     label: "Follow-up",     tone: "bg-warning" },
-  { id: "interview",        label: "Entrevista",    tone: "bg-swiss-red" },
-  { id: "closed_positive",  label: "Cerrado +",     tone: "bg-success" },
-  { id: "closed_negative",  label: "Cerrado −",     tone: "bg-error" },
+  { id: "interview",        label: "Interview",     tone: "bg-swiss-red" },
+  { id: "closed_positive",  label: "Closed +",      tone: "bg-success" },
+  { id: "closed_negative",  label: "Closed −",      tone: "bg-error" },
 ];
 
 const NEXT = {
@@ -51,6 +51,8 @@ export default function WatchlistPage() {
   const qc = useQueryClient();
   const [statusFilter, setStatusFilter] = useState("all");
   const [openDraft, setOpenDraft] = useState(null); // job_hash with open drawer
+  // A-54: el fallo de la descarga se pintaba con un `alert()` bloqueante.
+  const [icsError, setIcsError] = useState(null);
 
   // DT-148 A12: la watchlist se derivaba de los 500 matches MEJOR PUNTUADOS y
   // se filtraba en el cliente (`.filter(m => m.school_id)`), así que un
@@ -122,6 +124,7 @@ export default function WatchlistPage() {
   });
 
   async function downloadIcs(jobHash) {
+    setIcsError(null);
     try {
       const blob = await watchlistApi.downloadIcs(jobHash);
       const url = URL.createObjectURL(blob);
@@ -132,23 +135,29 @@ export default function WatchlistPage() {
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error("Failed to download .ics:", err);
-      alert("No se pudo descargar el calendario. Sesión expirada?");
+      setIcsError("Could not download the calendar file. Your session may have expired.");
     }
   }
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
       <PageHeader
-        eyebrow="Watchlist colegios"
-        title="Vigilancia de candidaturas"
-        description="Lista cerrada de colegios suizos. Cada vacante incluye contexto de candidatura (a quién escribir, qué plantilla usar)."
+        eyebrow="School watchlist"
+        title="Application tracking"
+        description="A closed list of Swiss schools. Each vacancy includes application context (who to write to, which template to use)."
       />
+
+      {icsError && (
+        <p role="alert" className="mb-4 text-sm text-error">
+          {icsError}
+        </p>
+      )}
 
       {/* Filtro por estado */}
       <div className="mb-4 flex flex-wrap gap-2">
         <FilterPill
           active={statusFilter === "all"}
-          label="Todos"
+          label="All"
           count={watchlist.length}
           onClick={() => setStatusFilter("all")}
         />
@@ -181,8 +190,8 @@ export default function WatchlistPage() {
         vacio={
           <EmptyState
             icon={GraduationCap}
-            title="Aún no hay vacantes en la watchlist"
-            description="Cuando los colegios suizos vigilados publiquen nuevas vacantes aparecerán aquí."
+            title="No vacancies in the watchlist yet"
+            description="New vacancies from the watched Swiss schools will appear here."
           />
         }
       >
@@ -214,6 +223,7 @@ function FilterPill({ active, label, count, tone, onClick }) {
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
@@ -297,7 +307,7 @@ function WatchlistRow({ match, onAdvance, onDraft, onIcs, draftLoading, draftOpe
           disabled={draftLoading}
         >
           {draftLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
-          {match.has_draft ? "Re-generar carta" : "Generar borrador"}
+          {match.has_draft ? "Regenerate letter" : "Generate draft"}
         </Button>
         <Button size="sm" variant="ghost" onClick={onIcs}>
           <Calendar className="h-3.5 w-3.5" />
@@ -310,7 +320,7 @@ function WatchlistRow({ match, onAdvance, onDraft, onIcs, draftLoading, draftOpe
           className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2 text-xs font-medium text-text-primary hover:border-border-strong"
         >
           <ExternalLink className="h-3.5 w-3.5" />
-          Oferta
+          Job posting
         </a>
       </div>
 
@@ -332,14 +342,14 @@ function DraftDrawer({ jobHash, onClose }) {
       <div className="flex items-center justify-between text-xs">
         <span className="font-semibold text-info">
           <Mail className="mr-1 inline h-3.5 w-3.5" />
-          Borrador de carta
+          Draft letter
         </span>
         <button
           type="button"
           onClick={onClose}
           className="text-text-tertiary hover:text-text-primary"
         >
-          cerrar
+          close
         </button>
       </div>
       {/* A-31: un fallo de carga dejaba el `<pre>` VACÍO (`draft || ""`), que
@@ -349,12 +359,12 @@ function DraftDrawer({ jobHash, onClose }) {
           `role="alert"`, que es lo que lo hace audible. */}
       {isError ? (
         <p role="alert" className="mt-2 text-[12px] text-error">
-          No se pudo cargar el borrador
+          Could not load the draft
           {error?.message ? `: ${error.message}` : "."}
         </p>
       ) : (
         <pre className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded bg-surface p-3 text-[12px] leading-relaxed text-text-primary">
-          {isLoading ? "Cargando..." : (draft || "")}
+          {isLoading ? "Loading..." : (draft || "")}
         </pre>
       )}
     </div>
