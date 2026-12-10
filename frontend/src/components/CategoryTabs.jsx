@@ -1,7 +1,10 @@
 import { cn } from "./ui";
 
-// Tabs/chips de categoría reutilizables (MatchPage, SavedJobsPage).
+// Chips de categoría reutilizables (MatchPage, SavedJobsPage).
 // Recibe una lista de items {id, label, shortLabel?, count} y la categoría activa.
+// A-55: son FILTROS de conmutación (pulsar el activo lo quita) sobre una
+// misma lista, no pestañas con su panel: botones con `aria-pressed` dentro de
+// un grupo. El patrón tablist anunciaba pestañas sin `tabpanel` ni flechas.
 export default function CategoryTabs({
   categories,
   activeId,
@@ -13,7 +16,7 @@ export default function CategoryTabs({
 
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label={ariaLabel}
       className={cn("flex flex-wrap gap-1.5", className)}
     >
@@ -23,8 +26,7 @@ export default function CategoryTabs({
           <button
             key={cat.id}
             type="button"
-            role="tab"
-            aria-selected={isActive}
+            aria-pressed={isActive}
             onClick={() => onChange(isActive ? null : cat.id)}
             className={cn(
               "group inline-flex items-center gap-1.5 rounded-full border h-8 px-3 text-xs font-medium",
