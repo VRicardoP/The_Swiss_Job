@@ -81,8 +81,7 @@ services:
       CORE_ADZUNA_APP_KEY: ${CORE_ADZUNA_APP_KEY}
       CORE_BROKER_URL: ${CORE_BROKER_URL}
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
-      CORE_DELIVERY_HTTP_DESTINATIONS: '{"portfolio": "http://portfolio_backend:8001/api/v1/integration/inbox",
-        "swissjob-shadow": "http://swissjob-backend:8000/api/v1/integration/events"}'
+      CORE_DELIVERY_HTTP_DESTINATIONS: '{"swissjob-shadow": "http://swissjob-backend:8000/api/v1/integration/events"}'
       CORE_DELIVERY_HTTP_TOKEN: ${CORE_DELIVERY_HTTP_TOKEN}
       CORE_ENV: prod
       CORE_JSEARCH_RAPIDAPI_KEY: ${CORE_JSEARCH_RAPIDAPI_KEY}
@@ -136,8 +135,7 @@ services:
     environment:
       CORE_BROKER_URL: ${CORE_BROKER_URL}
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
-      CORE_DELIVERY_HTTP_DESTINATIONS: '{"portfolio": "http://portfolio_backend:8001/api/v1/integration/inbox",
-        "swissjob-shadow": "http://swissjob-backend:8000/api/v1/integration/events"}'
+      CORE_DELIVERY_HTTP_DESTINATIONS: '{"swissjob-shadow": "http://swissjob-backend:8000/api/v1/integration/events"}'
       CORE_DELIVERY_HTTP_TOKEN: ${CORE_DELIVERY_HTTP_TOKEN}
       CORE_ENV: prod
       CORE_GROQ_API_KEY: ${CORE_GROQ_API_KEY}
@@ -188,8 +186,7 @@ services:
     environment:
       CORE_BROKER_URL: ${CORE_BROKER_URL}
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
-      CORE_DELIVERY_HTTP_DESTINATIONS: '{"portfolio": "http://portfolio_backend:8001/api/v1/integration/inbox",
-        "swissjob-shadow": "http://swissjob-backend:8000/api/v1/integration/events"}'
+      CORE_DELIVERY_HTTP_DESTINATIONS: '{"swissjob-shadow": "http://swissjob-backend:8000/api/v1/integration/events"}'
       CORE_DELIVERY_HTTP_TOKEN: ${CORE_DELIVERY_HTTP_TOKEN}
       CORE_ENV: prod
       CORE_RESULT_BACKEND: ${CORE_RESULT_BACKEND}
