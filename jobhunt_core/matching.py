@@ -2409,13 +2409,36 @@ async def feed(session, profile_id, limit: int = 20, cursor=None, consumer_id=No
     return rows, next_cursor
 
 
-def _facet_feed_sql(profile_id, consumer_id):
-    """Canonical visible feed with category and school-watchlist annotations."""
+def _feed_search_sql(q: str | None, params: dict) -> str:
+    """Predicado de la búsqueda del feed (#101), o "" sin búsqueda. Muta params.
+
+    La misma semántica que `q` en el catálogo (`api/v1._catalog_filter_sql`):
+    subcadena literal, sin distinguir mayúsculas, sobre título y empresa de la
+    canónica; `%`, `_` y la barra son literales, no comodines.
+    """
+    if q is None or not q.strip():
+        return ""
+    literal = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    params["q_pattern"] = "%" + literal + "%"
+    return (
+        "AND (lower(coalesce(o.content->>'title','')) LIKE lower(:q_pattern) "
+        "OR lower(coalesce(o.content->>'company','')) LIKE lower(:q_pattern)) "
+    )
+
+
+def _facet_feed_sql(profile_id, consumer_id, q: str | None = None):
+    """Canonical visible feed with category and school-watchlist annotations.
+
+    Con `q`, sólo las ofertas que casan la búsqueda: facetas, páginas y
+    totales salen así de la MISMA relación, y el recorrido de `feed` —que es
+    el que mide el nDCG del gate— no se toca.
+    """
     from jobhunt_core.feedback import effective_feedback_batch_sql
     from jobhunt_core.match_categories import content_search_text_sql, sql_case
 
     category_case, category_params = sql_case()
     params = {"pid": profile_id, "cid": consumer_id, **category_params}
+    search_sql = _feed_search_sql(q, params)
     sql = (
         f"WITH fb AS ({effective_feedback_batch_sql(':pid')}), "
         "monitored_refs AS MATERIALIZED ("
@@ -2441,7 +2464,8 @@ def _facet_feed_sql(profile_id, consumer_id):
         "JOIN offer_revisions o ON o.id=v.current_offer_revision_id "
         "LEFT JOIN fb ON fb.vacancy_id=s.vacancy_id "
         "WHERE s.profile_id=:pid AND s.current_eval_id IS NOT NULL "
-        "AND COALESCE(fb.feedback,'') NOT IN ('thumbs_down','dismissed')"
+        "AND COALESCE(fb.feedback,'') NOT IN ('thumbs_down','dismissed') "
+        f"{search_sql}"
         "), feed AS MATERIALIZED ("
         f"SELECT raw.*, {category_case} AS category FROM raw"
         ") "
@@ -2449,11 +2473,11 @@ def _facet_feed_sql(profile_id, consumer_id):
     return sql, params
 
 
-async def feed_facets(session, profile_id, consumer_id) -> dict:
+async def feed_facets(session, profile_id, consumer_id, q: str | None = None) -> dict:
     """Aggregate the canonical feed in PostgreSQL and return one compact row."""
     from jobhunt_core.match_categories import categories
 
-    prefix, params = _facet_feed_sql(profile_id, consumer_id)
+    prefix, params = _facet_feed_sql(profile_id, consumer_id, q)
     metadata = categories()
     category_ids = [category["id"] for category in metadata] + ["otros"]
     count_sql = []
@@ -2506,16 +2530,32 @@ async def feed_facets(session, profile_id, consumer_id) -> dict:
 
 
 async def feed_category(
-    session, profile_id, category: str, limit: int = 20, cursor=None, consumer_id=None
+    session,
+    profile_id,
+    category: str | None,
+    limit: int = 20,
+    cursor=None,
+    consumer_id=None,
+    q: str | None = None,
 ):
-    """One SQL-filtered keyset page using the authoritative taxonomy."""
+    """One SQL-filtered keyset page using the authoritative taxonomy.
+
+    `category=None` sólo con `q`: la búsqueda sin categoría pagina por este
+    camino, que trae su total, en vez de por `feed`.
+    """
     from jobhunt_core.match_categories import CATEGORY_IDS
 
-    if category != "__watchlist" and category not in CATEGORY_IDS:
+    if category is None and not (q and q.strip()):
+        raise ValueError("category=None exige una búsqueda")
+    if category not in (None, "__watchlist") and category not in CATEGORY_IDS:
         raise ValueError("unknown match category")
-    prefix, params = _facet_feed_sql(profile_id, consumer_id)
-    predicate = "watchlist" if category == "__watchlist" else "category=:category"
-    if category != "__watchlist":
+    prefix, params = _facet_feed_sql(profile_id, consumer_id, q)
+    if category is None:
+        predicate = "TRUE"
+    elif category == "__watchlist":
+        predicate = "watchlist"
+    else:
+        predicate = "category=:category"
         params["category"] = category
     cursor_sql = ""
     if cursor is not None:

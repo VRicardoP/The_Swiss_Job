@@ -1054,6 +1054,7 @@ async def get_match_facets(
     profile_id: uuid.UUID,
     session=Depends(get_session),
     principal: Principal = Depends(require_scope("matches:read")),
+    q: str | None = Query(None, max_length=200),
 ):
     owner = (
         await session.execute(
@@ -1064,7 +1065,7 @@ async def get_match_facets(
     if owner is None or owner != principal.consumer_id:
         raise error_404("perfil")
     aggregate = await matching.feed_facets(
-        session, profile_id, consumer_id=principal.consumer_id
+        session, profile_id, consumer_id=principal.consumer_id, q=q
     )
     return schemas.MatchFacetsDTO(**aggregate)
 
@@ -1082,11 +1083,16 @@ async def get_matches(
     limit: int = Query(20, ge=1, le=MAX_PAGE_LIMIT),
     cursor: str | None = Query(None),
     category: str | None = Query(None, pattern=r"^(?:[A-M]|otros|__watchlist)$"),
+    q: str | None = Query(None, max_length=200),
 ):
     """Feed del perfil (§2/A-08): excluye dismissed y no-activas; orden
     score_final DESC; keyset opaco base64(score_final|vacancy_id). ETag de la
     página (rev. A-09 #2). Los límites del `limit` los declara Query (ge/le →
-    OpenAPI) y el sobre lo pone el handler de validación."""
+    OpenAPI) y el sobre lo pone el handler de validación.
+
+    `q` (#101): subcadena sobre título y empresa, como en el catálogo. Con
+    búsqueda la página sale del camino de las facetas (`feed_category`), que
+    trae su propio total; sin ella, nada cambia."""
     # 404 para cross-tenant/ausente (indistinguibles); además el feed filtra
     # el tenant EN SQL (rev. A-09 #1) — una reasignación entre esta lectura y
     # la página jamás filtra filas ajenas (solo degradaría a página vacía).
@@ -1101,7 +1107,8 @@ async def get_matches(
 
     cur = decode_cursor(cursor) if cursor else None
     category_total = None
-    if category is None:
+    searching = q is not None and q.strip() != ""
+    if category is None and not searching:
         rows, next_cur = await matching.feed(
             session,
             profile_id,
@@ -1117,6 +1124,7 @@ async def get_matches(
             limit=limit,
             cursor=cur,
             consumer_id=principal.consumer_id,
+            q=q if searching else None,
         )
     eval_ids = [r.eval_id for r in rows]
     evals = (
@@ -1180,7 +1188,7 @@ async def get_matches(
         total=(
             (
                 category_total
-                if category is not None
+                if category is not None or searching
                 else await matching.feed_total(
                     session, profile_id, consumer_id=principal.consumer_id
                 )
