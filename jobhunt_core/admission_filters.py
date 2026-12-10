@@ -18,9 +18,10 @@ Nunca se tocan:
 
 - las ofertas de colegios vigilados (decisión M2 del 26-11): fuentes
   `swiss_schools_*` y vacantes con `school_job_details`;
-- las vacantes con estado de usuario: candidatura, guardada, con notas o con
-  feedback positivo. Un filtro amplio no puede llevarse algo que alguien
-  conserva a propósito.
+- las vacantes con estado de usuario: candidatura, guardada, con notas, con
+  feedback positivo o con un documento generado. Un filtro amplio no puede
+  llevarse algo que alguien conserva a propósito. La purga física
+  (`vacancy_purge`) usa el MISMO predicado.
 
 Casado: subcadena LITERAL del título sin distinguir mayúsculas, la misma
 semántica que `title_contains` de `profile_exclusions` (`matching.py`).
@@ -55,17 +56,33 @@ def _ilike(title_sql: str, pattern_sql: str) -> str:
     )
 
 
+# Las vacantes que alguien conserva, como CONJUNTO no correlacionado: Postgres
+# lo calcula una vez y lo consulta por hash. La forma anterior (EXISTS
+# correlacionados unidos por OR) no se puede convertir en join y recorría
+# `profile_vacancy_state`, sin índice por `vacancy_id` solo, UNA VEZ POR FILA:
+# con las 143.757 archivadas de producción, miles de millones de comprobaciones.
+_KEPT_VACANCIES = (
+    "SELECT ap.vacancy_id FROM applications ap "
+    "UNION ALL SELECT us.vacancy_id FROM profile_vacancy_state us "
+    "WHERE us.saved_at IS NOT NULL OR us.notes IS NOT NULL "
+    "OR us.feedback IN ('thumbs_up','applied') "
+    # El documento cuelga de la REVISIÓN con `ON DELETE SET NULL`: borrar la
+    # vacante no fallaría, dejaría la carta huérfana de su oferta.
+    "UNION ALL SELECT dr.vacancy_id FROM generated_documents gd "
+    "JOIN offer_revisions dr ON dr.id = gd.offer_revision_id"
+)
+
+
 def user_state_sql(vacancy: str) -> str:
-    """¿Alguien conserva esta vacante a propósito? `vacancy` es SQL interno."""
-    return (
-        f"(EXISTS (SELECT 1 FROM applications ap WHERE ap.vacancy_id = {vacancy}) "
-        f"OR EXISTS (SELECT 1 FROM profile_vacancy_state us "
-        f"WHERE us.vacancy_id = {vacancy} AND (us.saved_at IS NOT NULL "
-        f"OR us.notes IS NOT NULL OR us.feedback IN ('thumbs_up','applied'))))"
-    )
+    """¿Alguien conserva esta vacante a propósito? `vacancy` es SQL interno.
+
+    Con `NOT` delante, un NULL en el conjunto da NULL y la fila se CONSERVA:
+    el fallo cae del lado seguro.
+    """
+    return f"({vacancy} IN ({_KEPT_VACANCIES}))"
 
 
-def _school_sql(vacancy: str) -> str:
+def school_sql(vacancy: str) -> str:
     return (
         f"EXISTS (SELECT 1 FROM school_job_details sj WHERE sj.vacancy_id = {vacancy})"
     )
@@ -78,7 +95,7 @@ _ELIGIBLE = (
     "JOIN offer_revisions o ON o.id = v.current_offer_revision_id "
     "WHERE v.archived_at IS NULL AND v.merged_into IS NULL "
     "AND {match} "
-    "AND NOT " + _school_sql("v.id") + " "
+    "AND NOT " + school_sql("v.id") + " "
 )
 
 

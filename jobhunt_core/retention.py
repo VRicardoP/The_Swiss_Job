@@ -112,9 +112,12 @@ _EVALS_SQL = (
 
 # #57 (2026-12-10): observaciones de búsquedas guardadas cuya vacante está
 # ARCHIVADA y NO fusionada. Nadie las vuelve a leer: la consulta de la búsqueda
-# sólo clasifica vacantes vivas (`saved_search_query.py`), archivar es terminal
-# (nada pone `archived_at` a NULL) y la fusión exige las dos partes sin archivar
-# (`dedup_merge.py`). Las de vacantes FUSIONADAS se quedan: el CTE `consumed`
+# sólo clasifica vacantes vivas (`saved_search_query.py`), el archivado del
+# ciclo normal es terminal y la fusión exige las dos partes sin archivar
+# (`dedup_merge.py`). El de un FILTRO compartido NO es terminal (#106: quitar el
+# filtro restaura), así que esas se quedan: borrarlas haría que la búsqueda
+# volviera a avisar de una oferta restaurada. Las borra la purga de vacantes
+# (`vacancy_purge.py`) cuando borra la vacante. Las de vacantes FUSIONADAS se quedan: el CTE `consumed`
 # de `search_execution.py` parte de ellas para no volver a avisar de la
 # superviviente. Sin días de retención: no hay auditoría que las pida.
 # Medido en producción el 2026-12-10: 573.119 de 1.865.639 filas (246 MB la
@@ -124,6 +127,7 @@ _OBSERVATIONS_SQL = (
     "WHERE ctid IN (SELECT o.ctid FROM saved_search_observations o "
     "               JOIN vacancies v ON v.id = o.vacancy_id "
     "               WHERE v.archived_at IS NOT NULL AND v.merged_into IS NULL "
+    "                 AND v.archived_reason IS NULL "
     "               LIMIT :tope)"
 )
 

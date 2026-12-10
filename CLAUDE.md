@@ -68,18 +68,20 @@
   con cero filas en toda su vida)
 - **Core**: paquete `jobhunt_core/` — API v1 FastAPI (`core-api`, puerto 8003 en
   local) y Celery con **beat embebido** (`-B`). La agenda es `beat_schedule` en
-  `jobhunt_core/celery_app.py` (14 entradas fijas y 2 condicionales, contadas el
-  2026-11-26). Lo que no se ve leyéndola: `saved-searches-run-due` sólo entra con
+  `jobhunt_core/celery_app.py` (15 entradas fijas y 2 condicionales, contadas el
+  2026-12-10). Lo que no se ve leyéndola: `saved-searches-run-due` sólo entra con
   `CORE_SAVED_SEARCH_EXECUTION_ENABLED` (`False` por defecto, `'true'` en
   producción) y `maintenance-translate-titles` sólo con `CORE_GROQ_API_KEY` (en
   producción, sólo en `core-ops-worker`). Orden de las citas diarias: fusión de
   duplicados 00:30 (espera a que acabe la cosecha de las 23:30 y se salta la noche
-  si a las 01:20 sigue) → archivado y cierre de desaparecidas 05:35 →
-  materialización 06:15 → purga 06:40. La salud de la cosecha publica SIEMPRE el
+  si a las 01:20 sigue) → archivado y cierre de desaparecidas 05:35 → purga
+  FÍSICA de archivadas 05:50 (`vacancy_purge.py`; `CORE_VACANCY_PURGE_MODE`, por
+  defecto `dry_run`: sólo cuenta y lo deja en el log) → materialización 06:15 →
+  retención 06:40. La salud de la cosecha publica SIEMPRE el
   censo del parque, porque `alertas: []` sobre un parque medio invisible se leía
   como cosecha sana. Migraciones propias vía `core-migrate`; la cabeza al
-  2026-11-26 es **`core0063`** y la cadena NO va en orden numérico al final:
-  `core0059 → 0062 → 0061 → 0060 → 0063`.
+  2026-12-10 es **`core0064`** (filtros de admisión compartidos) y la cadena NO va
+  en orden numérico al final: `core0059 → 0062 → 0061 → 0060 → 0063 → 0064`.
   **En PRODUCCIÓN el worker está partido en tres** (`scripts/split_core_workers.py`):
   `swissjob-core-worker-r5`, `swissjob-core-harvest-worker-r5` y
   `swissjob-core-ops-worker-r5`; en local es uno solo. **La imagen del core es

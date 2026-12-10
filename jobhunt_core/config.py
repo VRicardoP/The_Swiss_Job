@@ -183,6 +183,11 @@ class CoreSettings(BaseSettings):
     # Filtros de admisión compartidos (#106-#107). Apagado: la lista se puede
     # declarar y previsualizar, pero ni la descarga ni lo almacenado cambian.
     CORE_ADMISSION_FILTERS_ENABLED: bool = False
+    # Purga física de vacantes archivadas (#105, `vacancy_purge.py`).
+    # `dry_run` sólo cuenta y registra; `on` borra hasta
+    # CORE_RETENTION_MAX_ROWS vacantes por noche. Por defecto en ensayo: no
+    # borra nada y deja en el log, cada noche, lo que borraría.
+    CORE_VACANCY_PURGE_MODE: Literal["off", "dry_run", "on"] = "dry_run"
 
     model_config = {"extra": "ignore"}
 
