@@ -879,6 +879,8 @@ def test_materialize_all_solo_actua_sobre_ce_activas(db):  # noqa: F811  (la fix
     assert r1["politicas_ce"] == 1
     assert any(str(pid) in str((a, k)) for a, k in encoladas)
     assert all(k.get("queue") == "core.matching" for _, k in encoladas)
+    # A-34: caduca con la cadencia diaria, o una cola atascada compondría.
+    assert all(k.get("expires") == 24 * 3600 for _, k in encoladas)
 
 
 def test_exclusion_dismissed_tambien_en_el_camino_CE(db, stub):  # noqa: F811  (la fixture, no una redefinición)

@@ -39,6 +39,15 @@ MATERIALIZE_FRAGMENT_SECONDS = 1200.0
 MATERIALIZE_BUDGET_SECONDS = 3600.0
 
 
+# A-34: la tanda es diaria (beat de las 06:15). Un trabajo que no se atendió en
+# 24 h lo vuelve a encolar la tanda siguiente; sin caducidad, una cola que no
+# drena acumula un día encima de otro en vez de converger.
+# yagni: sin clave idempotente por (perfil, política, día); la caducidad basta
+# para que la cola no componga. Si el CE se promueve y la materialización dura
+# más de un día, añadir la clave del molde `native:{cadencia}h:{ventana}:{scope}`.
+MATERIALIZE_EXPIRES_S = 24 * 3600
+
+
 @celery_app.task(name="jobhunt.matching.materialize_ce", bind=True, max_retries=1)
 def materialize_ce_task(
     self,
@@ -189,6 +198,7 @@ async def _all_con_factory(factory) -> dict[str, Any]:
             materialize_ce_task.apply_async(
                 args=[str(pid), str(pol.id)],
                 queue="core.matching",
+                expires=MATERIALIZE_EXPIRES_S,
             )
             encolados.append(f"{pol.name}:{pol.prompt_version}/{pid}")
     return {
