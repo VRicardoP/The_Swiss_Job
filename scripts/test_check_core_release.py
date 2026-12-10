@@ -24,6 +24,25 @@ def test_accepts_exact_four_service_topology(monkeypatch):
     assert count == 4
 
 
+def test_a_fifth_core_service_is_checked_too(monkeypatch):
+    """A-75: un `core-*` nuevo entra en la comprobación sin tocar la lista."""
+    _fake_runtime(
+        monkeypatch, (*check.SERVICIOS_OBLIGATORIOS, "core-new-worker", "core-migrate")
+    )
+    monkeypatch.setattr(
+        check,
+        "_id_de_contenedor",
+        lambda name: None if name == "container-core-new-worker" else "sha256:same",
+    )
+
+    failures, count = check._revisa_imagenes()
+
+    assert count == 5
+    assert failures == [
+        "core-new-worker: no hay contenedor «container-core-new-worker» en marcha"
+    ]
+
+
 def test_rejects_capture_still_declared(monkeypatch):
     _fake_runtime(monkeypatch, (*check.SERVICIOS_OBLIGATORIOS, "core-capture"))
 

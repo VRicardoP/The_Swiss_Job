@@ -47,6 +47,9 @@ SERVICIOS_OBLIGATORIOS = (
     "core-harvest-worker",
     "core-ops-worker",
 )
+# Servicios `core-*` que NO corren de forma continua y por eso no tienen
+# contenedor que comparar. `core-capture` tiene su propio fallo más abajo.
+SERVICIOS_SIN_CONTENEDOR = ("core-migrate", "core-capture")
 DOCKER_BIN = os.environ.get("DOCKER_BIN", "docker")
 COMPOSE_BIN = os.environ.get("COMPOSE_BIN")
 COMPOSE_FILE = os.environ.get("COMPOSE_FILE")
@@ -87,7 +90,19 @@ def _id_de_contenedor(nombre: str) -> str | None:
 def _revisa_imagenes() -> tuple[list[str], int]:
     """Condición 1: compose y contenedores, la misma imagen."""
     servicios = _compose_json("config", "--format", "json").get("services", {})
-    revisados = SERVICIOS_OBLIGATORIOS
+    # Los cuatro obligatorios más cualquier otro `core-*` que declare el
+    # compose (A-75): con la lista fija, un quinto servicio del núcleo quedaba
+    # fuera de «todos corren la imagen del compose» sin aviso.
+    revisados = tuple(
+        sorted(
+            set(SERVICIOS_OBLIGATORIOS)
+            | {
+                nombre
+                for nombre in servicios
+                if nombre.startswith("core-") and nombre not in SERVICIOS_SIN_CONTENEDOR
+            }
+        )
+    )
     fallos = []
     if "core-capture" in servicios:
         fallos.append("core-capture: el compose aún declara la captura retirada")

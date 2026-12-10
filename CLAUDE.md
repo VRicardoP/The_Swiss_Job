@@ -49,8 +49,10 @@
   DT-144/DT-145/DT-147 del ledger
 - **Lo que el BFF SÍ ejecuta**: `swissjob-worker` corre `tasks.maintenance_tasks`
   (hoy sólo la purga de refresh caducados), `tasks.watchlist_tasks`,
-  `tasks.alert_tasks`, `tasks.profile_tasks` y `tasks.language_tasks` (más
-  `tasks.example_task`, un `ping` sin llamador que DT-148 B3 propone retirar).
+  `tasks.alert_tasks`, `tasks.profile_tasks` y `tasks.language_tasks`.
+  `tasks.profile_tasks` (análisis del CV) va por la cola `ai`: en local la
+  atiende un contenedor aparte, `worker-ai` (concurrencia 1); en producción no
+  existe y es el mismo `swissjob-worker` quien consume `-Q default,ai`.
   APScheduler despacha CUATRO citas: purga de refresh 03:45, idioma de títulos
   cada 5 min, salud de watchlist cada 6 h y alerta de profesor cada 6 h (que
   lee el CATÁLOGO DEL CORE, no `jobs`). El digest de watchlist se retiró
@@ -342,13 +344,17 @@ solape que lleva más de 7 d sin cerrar.
   cada uno, 23 en grado D», del 2026-10-20) **llevaba fecha y aun así mentía en
   las dos direcciones**:
 
-  | | Decía (2026-10-20) | Era (2026-11-02) | Es (2026-11-04) |
-  |---|---|---|---|
-  | Grado **F** | no lo mencionaba | **1** — `check_source_ownership.py validate` = **CC 80** | **0** ✅ |
-  | Grado E | 2 (myscience + schuljobs) | **1** — sólo `native_schuljobs.fetch_new` (32) | **1** |
-  | Grado D | 23 | **20** | **25** (el reparto de `validate`) |
+  | | Decía (2026-10-20) | Era (2026-11-02) | Era (2026-11-04) | Es (2026-12-10) |
+  |---|---|---|---|---|
+  | Grado **F** | no lo mencionaba | **1** — `check_source_ownership.py validate` = **CC 80** | **0** ✅ | **0** |
+  | Grado E | 2 (myscience + schuljobs) | **1** — sólo `native_schuljobs.fetch_new` (32) | **1** | **3** |
+  | Grado D | 23 | **20** | **25** (el reparto de `validate`) | **22** |
 
-  Reparto actual: **3.822 A · 590 B · 212 C · 25 D · 1 E · 0 F**.
+  Reparto al 2026-12-10 (`radon cc -s jobhunt_core backend scripts tools`):
+  **3.957 A · 616 B · 211 C · 22 D · 3 E · 0 F**. Los tres E:
+  `SchulJobsProvider.fetch_new` (36), `dedup_merge.merge_batch` (35, nuevo con
+  la fusión de duplicados) y `MyScienceProvider.fetch_new` (31, que había bajado
+  a D y volvió a subir).
 
   **El grado F se cerró el 2026-11-04** (A-33): `validate` se partió en seis
   familias de invariante y pasó de CC 80 a D(28) como peor caso, con salida
@@ -356,13 +362,13 @@ solape que lleva más de 7 d sin cerrar.
   función más compleja del repositorio con diferencia, corría como **paso 1 del
   CI** y como primera línea de `deploy_nas.sh`, y **ninguna cota la amparaba**
   (la A19-13 se quedó sin objeto al retirarse las herramientas de la Fase E en
-  P3 de DT-145). El único E que queda es `SchulJobsProvider.fetch_new`.
+  P3 de DT-145).
 
-  **Y `matching.py` NO es el único fichero con mantenibilidad C**, como afirmaban
-  este fichero y `DT148_RELEVO.md` §4: `harvest/providers/native_json.py` es
-  **C (8,07)** con 7 funciones en grado C, y su grado no es artefacto de
-  narrativa (11 líneas de comentario, frente a las 509 de docstrings que arrastra
-  el 0,59 de `matching.py`). Eso contradice la premisa de DT-148 D1.
+  **Mantenibilidad (`radon mi`), 2026-12-10:** `matching.py` es otra vez el
+  único fichero de código en grado C (0,35). `harvest/providers/native_json.py`,
+  que el 2026-11-02 era C (8,07) y contradecía la premisa de DT-148 D1, está hoy
+  en B (9,07). Fuera de eso sólo tienen C dos ficheros de tests
+  (`test_integration_api.py` y `test_integration_delivery.py`).
 
   El estándar de CC ≤ 10 para código NUEVO sigue vigente (`radon cc -s -n C`), y
   `radon` está instalado en el host (`~/.local/bin/radon`): **mídelo, no lo
@@ -599,7 +605,7 @@ docker compose up -d
 #
 # (`-p no:cacheprovider` evita un aviso: `.pytest_cache` es de root, creado por
 # las corridas en contenedor.)
-docker compose exec -T backend python -m pytest tests/ -q
+cd backend && ../.venv/bin/python -m pytest tests/ -q -p no:cacheprovider  # con el entorno de arriba
 
 # Tests core (1.785 passed · 1 skipped, ~8 min — medido el 2026-10-20)
 # OJO 1 — el perfil: desde la auditoría P1-3 el compose BASE no monta ./jobhunt_core
@@ -691,7 +697,7 @@ jobhunt_core/        # EL MOTOR. Cosecha, matching, dedup, catálogo y entrega
                      #   swiss_schools_*) + runner + sink; kill-switch de
                      #   bloqueos (403/429/503, también los que cortan un barrido
                      #   parcial: DT-148 A2) y `SoftBlocked` para el 200 con desafío
-  matching.py        #   2.684 LOC, único fichero con mantenibilidad C: diez
+  matching.py        #   2.707 LOC, único fichero con mantenibilidad C: diez
                      #   responsabilidades (recetas, léxicos, candidatos, cross-encoder,
                      #   políticas, exclusiones, evaluación, feed, estado). DT-148 D1
   dedup.py           #   3 brazos detectan; sólo se FUSIONA la regla exacta

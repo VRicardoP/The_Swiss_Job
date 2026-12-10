@@ -60,10 +60,10 @@
 > | **A-01** `/match` en blanco | Acceso sacado del array de dependencias (`MatchPage.jsx:84-85`) + `ErrorBoundary` por ruta (`components/ErrorBoundary.jsx`, una envoltura con `key` de ruta en vez de doce) + `MatchPage.firstrender.test.jsx` (4 casos, sin dependencias nuevas). Verificado en el artefacto COMPILADO y con control negativo |
 > | **A-02** credencial publicada | `check_no_secrets.py` entiende ahora sintaxis `.env` y URLs con credencial embebida, con criterio por FORMA; 4 ocurrencias saneadas en `docs/DEPLOY_NAS.md`; CI ampliado a `docs`. 3 → **11 tests** |
 >
-> **A-02 sigue ABIERTO en su parte del propietario:** la credencial **continúa en
-> el historial de git y en `github/main`, y el repositorio es PÚBLICO**
-> (comprobado: `git ls-remote` anónimo funciona). Limpiar el árbol no deshace lo
-> publicado.
+> **A-02:** la credencial se retiró del historial y de `github/main` el
+> 2026-12-09 (reescritura; SHAs anteriores →
+> `docs/audits/MAPA_SHAS_REESCRITURA_2026-12-09.txt`). Queda un paso del
+> propietario ante GitHub.
 >
 > **Severidad residual acotada (2026-11-04), con tres datos verificados:**
 > `swissjob-postgres` **no publica ningún puerto al host** (sólo red Docker del
@@ -133,13 +133,11 @@
 >
 > | Orden | Ítem | Nota |
 > |---|---|---|
-> | **1** | **A-32** · `native_json.py`, segundo fichero con MI C | Contradice la premisa de DT-148 D1. Extraer las ramas por fuente a un módulo hermano. **OJO al coste de verificación**: la suite del núcleo necesita la imagen de test layereada (tres condiciones, ver `CLAUDE.md`), no el venv del host — el ML pesado vive en el núcleo |
+> | **1** | ~~**A-32** · `native_json.py`, segundo fichero con MI C~~ — **sin objeto**: es B (9,07) re-medido el 2026-12-10 | Contradice la premisa de DT-148 D1. Extraer las ramas por fuente a un módulo hermano. **OJO al coste de verificación**: la suite del núcleo necesita la imagen de test layereada (tres condiciones, ver `CLAUDE.md`), no el venv del host — el ML pesado vive en el núcleo |
 > | **2** | **A-26 (2ª mitad)** · propagar el `signal` de react-query | Docenas de métodos en ocho objetos de API. El techo ya está puesto; esto es cancelar al desmontar, cuyo coste hoy es una petición desperdiciada y no un fallo. Hay un test que fija la composición |
-> | **3** | **A-21** · escritor latente de `match_results` | Decidir si la rama local sigue siendo camino de rollback. El defecto del código es `False`, así que un despliegue que olvide `CORE_FEEDBACK_ENABLED` **reactiva escrituras sobre el archivo** |
-> | **4** | **A-54, A-55, A-18 (2ª mitad), A-52, A-53** | i18n mezclado, `role="tablist"` sin patrón de tabs, parseo del CV en subproceso, refetch de 3.000 filas por un pulgar arriba, `"undefined"` persistible como token |
-> | **5** | **A-05, A-06, A-07, A-04** · el contrato de `fetch_new` del núcleo | La tabla de 32 × 4 que el auditor propone, más un test sobre el registro. **Mismo coste de verificación que A-32** |
-> | **7** | **A-35, A-36, A-37, A-38, A-39** · paginación de guardados, chips muertos, etiquetas sin asociar, foco del modal, contraste | Frontend, acotados, sin riesgo |
-> | **8** | **A-21** · escritor latente de `match_results` | Decidir si la rama local sigue siendo camino de rollback |
+> | **3** | ~~**A-21** · escritor latente de `match_results`~~ — **CERRADO** el 2026-12-09 (`a9ef177`): se retiraron la rama local y `CORE_FEEDBACK_ENABLED` | Decidir si la rama local sigue siendo camino de rollback. El defecto del código es `False`, así que un despliegue que olvide `CORE_FEEDBACK_ENABLED` **reactiva escrituras sobre el archivo** |
+> | **4** | ~~**A-54, A-55, A-18 (2ª mitad), A-52, A-53**~~ — **CERRADOS** (`b8472f0`, `3a373bc`, `12db2a5`) | i18n mezclado, `role="tablist"` sin patrón de tabs, parseo del CV en subproceso, refetch de 3.000 filas por un pulgar arriba, `"undefined"` persistible como token |
+> | **5** | ~~**A-05, A-06, A-07, A-04** · el contrato de `fetch_new` del núcleo~~ — **CERRADOS** (`bcc75cd`, `c274d8b`, `846c68c`) | La tabla de 32 × 4 que el auditor propone, más un test sobre el registro. **Mismo coste de verificación que A-32** |
 >
 > ### ⚠ DESPLEGADO EL 2026-11-10 — producción ya corre este trabajo
 >
@@ -171,16 +169,14 @@
 > La ventana se ejecutó el 2026-11-10. Lo que queda bloqueado lo está por una
 > razón distinta y concreta:
 >
-> ~~A-25 y el merge~~ — resueltos el 2026-11-10. **`gh` sigue sin instalar y sin
-> token**, así que fusionar un PR continúa siendo cosa del propietario; lo demás
-> (construir, enviar, promover, recrear y verificar) lo hace `deploy_nas.sh`.
+> ~~A-25 y el merge~~ — resueltos el 2026-11-10. `gh` está instalado y
+> autenticado: con CI verde el ejecutor fusiona y `deploy_nas.sh` construye,
+> envía, promueve, recrea y verifica.
 >
-> **A-66 (2ª mitad)**: los dos defaults de `CORE_DB_PASSWORD` y
-> `CORE_REDIS_PASSWORD` del compose de DESARROLLO siguen congelados en el
-> ratchet. Quitarlos exige dos líneas en tu `.env` local, así que no se tocó.
+> ~~**A-66 (2ª mitad)**~~ — **CERRADO** el 2026-12-09 (`f2ce263`): el compose
+> base ya no trae contraseñas por defecto para el núcleo.
 >
-> **A-10** (`send_watchlist_digest`, no-op que devuelve `ok`) es **decisión del
-> propietario**, no tarea de código.
+> ~~**A-10**~~ — **CERRADO** por retirada el 2026-12-09 (`febaaa8`).
 >
 > ---
 
@@ -190,7 +186,11 @@
 > **Pero lee primero el aviso DT-149 de arriba**: nueve de sus quince puntos
 > necesitan corrección antes de ejecutarse.
 >
-> **Lectura vigente — 2026-10-21.** DT-148 (abajo) es la auditoría de
+> **Hoy (2026-12-10):** núcleo `point5-9f2bf4b` / `core0063`, BFF
+> `point5-7d117f5`, frontend `point5-d4a48ee`. Abiertas: C, D, E5-E9, F3 y los
+> pasos 3-4 de B5.
+>
+> **Lectura del 2026-10-21 (histórica).** DT-148 (abajo) es la auditoría de
 > refactorización con plan de ejecución por ítem. **CERRADAS y DESPLEGADAS:
 > sección A completa, sección B completa (B5 salvo sus pasos 3-4), E1, F1 y
 > F2** (salvo la reescritura de la sección 3 de COTAS). Producción corre el
@@ -231,12 +231,10 @@
 | Sincronía de `deploy/nas` + limpieza de marcadores retirados del compose vivo | CERRADO | `point5-500d8d9` (PR #27) |
 | B6 (`DROP shadow_inbox`, migración `core0056`) | CERRADO | `point5-4ffaf7e` (PR #28) |
 
-**Siguen ABIERTAS: las secciones C y D enteras, E2-E9, F3 y los pasos 3-4 de
-B5**, más la reescritura de la sección 3 de COTAS que quedó de F2. Y dos
-reaperturas que NO se cerraron por asociación: **A18-01** (la UI ofrece ocho
-filtros que el catálogo rechaza con 501) y la **segunda mitad de A18-03**
-(`WatchlistPage` no consume `isError`: un fallo de red se lee como «aún no hay
-vacantes»).
+**Siguen ABIERTAS (2026-12-10): las secciones C y D enteras, E5-E9, F3 y los
+pasos 3-4 de B5**, más la reescritura de la sección 3 de COTAS que quedó de F2.
+A18-01 se cerró retirando los filtros (PR #30/#31) y la segunda mitad de A18-03
+por A-31 (DT-149).
 
 El inventario sigue siendo el plan de ejecución por ítem; el acta de la sección
 A recoge los NUEVE puntos en que el código desmintió al plan, y la de la
@@ -1109,6 +1107,7 @@ En el esquema quedan **siete** tablas `shadow_*`, **260 MB**:
 (`scrub_capture`, invocada dos veces desde el borrado real) la bloquea y machaca
 los payloads del sujeto. Es parte del camino de borrado GDPR. Las otras cinco
 (1,5 MB en total) son candidatas a un punto propio, no a este.
+*(Superado: `core0063`, 2026-11-26, retiró la tabla y `scrub_capture`.)*
 
 
 #### B7 · Frontend — exportaciones sin importador — **CERRADO 2026-10-21**
@@ -1689,6 +1688,10 @@ warning. Prueba: `test_native_runtime.py` y la que cubre la deriva
 
 #### C6 · Transporte HTTP del BFF al core repetido en cinco clientes; seis `CoreUnavailableError` — MEDIA
 
+*(Recuento al 2026-12-10: cinco `CoreUnavailableError` —matching, documents,
+profiles, schools y catalog; `applications` se retiró— y `_PAYLOAD_ERRORS` ×2,
+`matching:42` y `catalog:44`.)*
+
 **Dónde.** `default_client_factory` ×6 idénticas (`services/matching/core_client.py:215`,
 `catalog/core_client.py:83`, `profiles/core_client.py:77`,
 `documents/core_client.py:59`, `schools/http_client.py:39`,
@@ -1786,7 +1789,7 @@ Regla de todas las D: **movimiento puro**. Ninguna sentencia SQL cambia, ningún
 orden de locks cambia, ningún nombre público cambia. Si al partir aparece una
 «mejora», se anota como ítem nuevo y NO se hace en el mismo commit.
 
-#### D1 · `jobhunt_core/matching.py` (2.684 LOC, MI grado C) contiene diez responsabilidades — ALTA
+#### D1 · `jobhunt_core/matching.py` (2.707 LOC al 2026-12-10, MI grado C 0,35) contiene diez responsabilidades — ALTA
 
 **Dónde (líneas de `8d01c50`, recalcular tras C2/C4/B4).** (a) catálogo y
 recetas de políticas + validación `:60-160, 565-720, 1085-1255`; (b) léxicos
@@ -1870,7 +1873,7 @@ del módulo. Pruebas: `test_native_runtime.py`, la de deriva, la de
 seguir colocándose en el MISMO punto) y `test_empty_feed_recovery.py`.
 **Criterio.** `radon cc` de `evaluate_profile` ≤ B; ningún test modificado.
 
-#### D3 · `RawListingSink` (1.337 LOC de clase, `handle` 190 líneas) mezcla ocho responsabilidades — ALTA
+#### D3 · `RawListingSink` (~1.390 LOC de clase, `handle` ~195 líneas, CC D 21, al 2026-12-10) mezcla ocho responsabilidades — ALTA
 
 **Dónde.** `jobhunt_core/harvest/sink.py`: (1) cuarentena de frontera
 (funciones de módulo `:54-180`), (2) slots `_ensure_slots:375`, (3) ciclo de
@@ -1978,8 +1981,8 @@ generador por oferta con sessionStorage + operationId + reintento, biblioteca
 paginada, reintento de entregas, renderer markdown y export PDF);
 `WatchlistPage.jsx:56-98, 296-299` y `JobDetailPage.jsx:34-37` usan
 `useQuery`/`useMutation` contra `config/api` en la página (las otras 9
-pantallas van por `src/hooks/*`); `FilterPanel.jsx:27-32` carga fuentes con
-`useEffect`+`useState`; `NewSearchForm` (`SavedSearchesPage.jsx:141`) recibe el
+pantallas van por `src/hooks/*`); (la carga de fuentes de `FilterPanel.jsx`
+desapareció con A11); `NewSearchForm` (`SavedSearchesPage.jsx:141`) recibe el
 store entero como prop.
 **Pasos.** `DocumentLibrary.jsx`, `DocumentGenerator.jsx`, `DocumentPreview.jsx`
 (markdown + PDF) y `hooks/usePendingOperation(key)`; mantener verdes
