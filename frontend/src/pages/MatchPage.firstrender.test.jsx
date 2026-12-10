@@ -35,6 +35,8 @@ vi.mock("../hooks/useMatch", () => ({
   useSubmitFeedback: () => ({ mutate: () => {} }),
   useClearFeedback: () => ({ mutate: () => {} }),
   useSubmitImplicit: () => ({ mutate: () => {} }),
+  useDismissals: () => ({ mutate: () => {}, isPending: false }),
+  useDismissed: () => ({ data: undefined, isLoading: true }),
 }));
 
 vi.mock("../hooks/useProfile", () => ({

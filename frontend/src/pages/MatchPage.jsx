@@ -1,17 +1,23 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Sparkles,
   AlertTriangle,
   ArrowRight,
   Inbox,
+  Search,
+  History,
 } from "lucide-react";
 import {
+  useDismissals,
   useMatchFacets,
   useMatchResults,
   useSubmitFeedback,
   useClearFeedback,
   useSubmitImplicit,
 } from "../hooks/useMatch";
+import DismissedPanel from "../components/DismissedPanel";
+import SelectionToolbar from "../components/SelectionToolbar";
+import SharedFilterPreview from "../components/SharedFilterPreview";
 import { useProfile } from "../hooks/useProfile";
 import MatchCard from "../components/MatchCard";
 import CategoryTabs from "../components/CategoryTabs";
@@ -22,6 +28,7 @@ import {
 } from "../utils/jobCategories";
 import {
   Button,
+  Input,
   LinkButton,
   PageHeader,
   EmptyState,
@@ -36,13 +43,41 @@ const STRONG_SCORE = 70;
 // Tamaño de página de una categoría. En modo facetas es lo que se le pide al
 // servidor; en legacy, lo que se pinta de la categoría ya descargada.
 const PAGE_SIZE = 50;
+// Espera tras la última tecla antes de buscar: cada búsqueda es una consulta
+// al núcleo sin caché.
+const SEARCH_DEBOUNCE_MS = 400;
 
 export default function MatchPage() {
   const { data: profile, isLoading: profileLoading, isError: profileError } =
     useProfile();
   const [activeCategory, setActiveCategory] = useState(null);
   const [categoryOffset, setCategoryOffset] = useState(0);
-  const facetsQuery = useMatchFacets();
+  // #101: `searchInput` es lo tecleado; `q`, lo que se busca tras la pausa.
+  const [searchInput, setSearchInput] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQ(searchInput.trim());
+      setCategoryOffset(0);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+  // La selección pertenece a la VISTA (búsqueda, categoría y página): al
+  // cambiar cualquiera, la de antes deja de aplicarse sin un efecto que la borre.
+  const view = `${q}|${activeCategory}|${categoryOffset}`;
+  const [selection, setSelection] = useState({ view, ids: new Set() });
+  const selected = useMemo(
+    () => (selection.view === view ? selection.ids : new Set()),
+    [selection, view],
+  );
+  const setSelected = useCallback(
+    (ids) => setSelection({ view, ids }),
+    [view],
+  );
+  const [notice, setNotice] = useState(null);
+  const [showTrash, setShowTrash] = useState(false);
+  const [filterPattern, setFilterPattern] = useState(null);
+  const facetsQuery = useMatchFacets(q);
   const facetsEnabled = facetsQuery.isSuccess;
   const legacyMode = facetsQuery.isError;
   const {
@@ -54,8 +89,10 @@ export default function MatchPage() {
     facetsEnabled ? PAGE_SIZE : 3000,
     facetsEnabled ? categoryOffset : 0,
     facetsEnabled ? activeCategory : null,
-    legacyMode || (facetsEnabled && Boolean(activeCategory)),
+    legacyMode || (facetsEnabled && (Boolean(activeCategory) || Boolean(q))),
+    facetsEnabled ? q : "",
   );
+  const searching = facetsEnabled && Boolean(q);
 
   const submitFeedback = useSubmitFeedback();
   const clearFeedback = useClearFeedback();
@@ -88,7 +125,7 @@ export default function MatchPage() {
   const isLoading =
     profileLoading ||
     facetsQuery.isLoading ||
-    (resultsLoading && (legacyMode || Boolean(activeCategory)));
+    (resultsLoading && (legacyMode || Boolean(activeCategory) || searching));
 
   const grouped = useMemo(() => groupByCategory(allMatches), [allMatches]);
 
@@ -170,8 +207,11 @@ export default function MatchPage() {
     ? categoryMatches
     : categoryMatches.slice(categoryOffset, categoryOffset + PAGE_SIZE);
   const categoryTotal = facetsEnabled
-    ? (activeTab?.count ?? 0)
+    ? activeCategory
+      ? (activeTab?.count ?? 0)
+      : total
     : categoryMatches.length;
+  const showList = Boolean(activeCategory) || searching;
 
   // DT-148 A17: estos dos recorrían las 3.000 ofertas en CADA render (el
   // resto de los agregados ya estaba memoizado desde L4/T7).
@@ -210,6 +250,32 @@ export default function MatchPage() {
     ({ jobHash }) => mutarBorradoFeedback({ jobHash }),
     [mutarBorradoFeedback],
   );
+  const { mutate: mutarDescartes, isPending: dismissing } = useDismissals();
+  const dismiss = useCallback(
+    (jobHashes, action = "dismiss") =>
+      mutarDescartes(
+        { jobHashes, action },
+        {
+          onSuccess: ({ applied }) =>
+            setNotice(
+              applied.length > 0 ? { action, jobHashes: applied } : null,
+            ),
+          onError: (err) => setNotice({ error: err.message }),
+        },
+      ),
+    [mutarDescartes],
+  );
+  const handleDismissOne = useCallback((jobHash) => dismiss([jobHash]), [dismiss]);
+  const toggleSelect = useCallback(
+    (jobHash) => {
+      const next = new Set(selected);
+      if (next.has(jobHash)) next.delete(jobHash);
+      else next.add(jobHash);
+      setSelected(next);
+    },
+    [selected, setSelected],
+  );
+
   const handleImplicit = useCallback(
     ({ jobHash, action, durationMs }) =>
       mutarImplicito({ jobHash, action, durationMs }),
@@ -257,6 +323,84 @@ export default function MatchPage() {
         </div>
       )}
 
+      {/* Búsqueda y papelera (#101-#104) */}
+      {facetsEnabled && (
+        <div className="mt-6 flex flex-wrap items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <Input
+              type="search"
+              label="Search your matches"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Title or company, e.g. “Sales Assistant”"
+              leftIcon={<Search className="h-4 w-4" />}
+              maxLength={200}
+            />
+          </div>
+          <Button
+            variant="outline"
+            leftIcon={<History className="h-4 w-4" />}
+            aria-expanded={showTrash}
+            onClick={() => setShowTrash((v) => !v)}
+          >
+            Recently dismissed
+          </Button>
+        </div>
+      )}
+      {notice && (
+        <div
+          role="status"
+          className={cn(
+            "mt-4 flex items-center gap-3 rounded-lg border p-3 text-sm",
+            notice.error
+              ? "border-error-border bg-error-light text-error"
+              : "border-border bg-surface-secondary text-text-primary",
+          )}
+        >
+          <span className="flex-1">
+            {notice.error
+              ? `Could not update: ${notice.error}`
+              : notice.action === "dismiss"
+                ? `Dismissed ${notice.jobHashes.length} offer${notice.jobHashes.length !== 1 ? "s" : ""}.`
+                : `Restored ${notice.jobHashes.length} offer${notice.jobHashes.length !== 1 ? "s" : ""}.`}
+          </span>
+          {notice.action === "dismiss" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={dismissing}
+              onClick={() => dismiss(notice.jobHashes, "restore")}
+            >
+              Undo
+            </Button>
+          )}
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-xs text-text-tertiary hover:text-text-primary"
+          >
+            Close
+          </button>
+        </div>
+      )}
+      {showTrash && (
+        <div className="mt-4">
+          <DismissedPanel
+            onRestore={(jobHashes) => dismiss(jobHashes, "restore")}
+            restoring={dismissing}
+          />
+        </div>
+      )}
+      {filterPattern && (
+        <div className="mt-4">
+          <SharedFilterPreview
+            pattern={filterPattern}
+            onDone={() => setFilterPattern(null)}
+            onCancel={() => setFilterPattern(null)}
+          />
+        </div>
+      )}
+
       {/* Métricas */}
       {hasMatches && (
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -283,8 +427,15 @@ export default function MatchPage() {
         </div>
       )}
 
+      {/* Búsqueda sin resultados: no es «aún no hay matches» */}
+      {!isLoading && !isError && !hasMatches && searching && (
+        <p role="status" className="mt-6 text-sm text-text-secondary">
+          No matches for “{q}”.
+        </p>
+      )}
+
       {/* Sin resultados */}
-      {!isLoading && !isError && !hasMatches && (
+      {!isLoading && !isError && !hasMatches && !searching && (
         <div className="mt-6">
           <EmptyState
             icon={Sparkles}
@@ -336,20 +487,34 @@ export default function MatchPage() {
         </section>
       )}
 
-      {/* Resultados de la categoría */}
-      {activeCategory && (
+      {/* Resultados de la categoría o de la búsqueda */}
+      {showList && (
         <section className="mt-6">
           <header className="mb-3 flex items-center justify-between">
             <h2 className="text-base font-semibold tracking-tight text-text-primary">
-              {activeTab?.fullLabel ??
-                activeTab?.label ??
-                CATEGORY_MAP[activeCategory]?.label ??
-                "Other"}{" "}
+              {activeCategory
+                ? (activeTab?.fullLabel ??
+                  activeTab?.label ??
+                  CATEGORY_MAP[activeCategory]?.label ??
+                  "Other")
+                : `Results for “${q}”`}{" "}
               <span className="text-text-tertiary font-normal">
                 · {categoryTotal}
               </span>
             </h2>
           </header>
+          {facetsEnabled && visibleMatches.length > 0 && (
+            <SelectionToolbar
+              shownIds={visibleMatches.map((match) => match.job_hash)}
+              total={categoryTotal}
+              selected={selected}
+              onChange={setSelected}
+              onDismiss={(jobHashes) => dismiss(jobHashes)}
+              dismissing={dismissing}
+              search={q}
+              onAddSearchToFilters={() => setFilterPattern(q)}
+            />
+          )}
           <div className="space-y-3">
             {visibleMatches.map((match) => (
               <MatchCard
@@ -358,6 +523,9 @@ export default function MatchPage() {
                 onFeedback={handleFeedback}
                 onClearFeedback={handleClearFeedback}
                 onImplicit={handleImplicit}
+                onDismiss={facetsEnabled ? handleDismissOne : undefined}
+                selected={selected.has(match.job_hash)}
+                onToggleSelect={facetsEnabled ? toggleSelect : undefined}
               />
             ))}
           </div>
@@ -385,7 +553,7 @@ export default function MatchPage() {
         </section>
       )}
 
-      {hasMatches && !activeCategory && (
+      {hasMatches && !showList && (
         <div className="mt-8 flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-surface px-6 py-10 text-center">
           <Inbox className="h-5 w-5 text-text-quaternary" aria-hidden="true" />
           <p className="text-sm text-text-secondary">

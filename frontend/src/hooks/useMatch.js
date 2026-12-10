@@ -1,10 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { matchApi } from "../config/api";
 
-export function useMatchFacets() {
+// `q` (#101): con búsqueda, las facetas cuentan sólo lo que la casa.
+export function useMatchFacets(q = "") {
   return useQuery({
-    queryKey: ["match-facets"],
-    queryFn: () => matchApi.getFacets(),
+    queryKey: ["match-facets", { q }],
+    queryFn: () => matchApi.getFacets({ q }),
     retry: false,
   });
 }
@@ -15,11 +16,12 @@ export function useMatchResults(
   offset = 0,
   category = null,
   enabled = true,
+  q = "",
 ) {
   return useQuery({
-    queryKey: ["match-results", { limit, offset, category }],
+    queryKey: ["match-results", { limit, offset, category, q }],
     queryFn: () =>
-      matchApi.getResults({ limit, offset, category, translate: false }),
+      matchApi.getResults({ limit, offset, category, q, translate: false }),
     enabled,
   });
 }
@@ -90,5 +92,49 @@ export function useSavedJobs(limit = 100, offset = 0) {
     // A20-09: como la pantalla principal — títulos ya calentados, sin LLM en
     // el camino de la petición.
     queryFn: () => matchApi.getSaved({ limit, offset, translate: false }),
+  });
+}
+
+/**
+ * Quita de una página de resultados las ofertas descartadas. Pura y exportada
+ * para probarla sin montar react-query.
+ */
+export function sinDescartadas(page, jobHashes) {
+  if (!Array.isArray(page?.data)) return page;
+  const gone = new Set(jobHashes);
+  const data = page.data.filter((match) => !gone.has(match.job_hash));
+  if (data.length === page.data.length) return page;
+  const removed = page.data.length - data.length;
+  const total = typeof page.total === "number" ? page.total - removed : page.total;
+  return { ...page, data, total };
+}
+
+// #102-#104: descartar o recuperar varias. Lo descartado sale de las páginas
+// en caché al confirmarse; recuperar exige volver a pedirlas (la oferta
+// reaparece en su sitio del ranking, que sólo el servidor conoce).
+export function useDismissals() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ jobHashes, action }) =>
+      matchApi.setDismissals(jobHashes, action),
+    onSuccess: ({ applied }, { action }) => {
+      if (action === "dismiss") {
+        qc.setQueriesData({ queryKey: ["match-results"] }, (page) =>
+          sinDescartadas(page, applied),
+        );
+      } else {
+        qc.invalidateQueries({ queryKey: ["match-results"] });
+      }
+      qc.invalidateQueries({ queryKey: ["match-facets"] });
+      qc.invalidateQueries({ queryKey: ["match-dismissed"] });
+    },
+  });
+}
+
+export function useDismissed(enabled = true) {
+  return useQuery({
+    queryKey: ["match-dismissed"],
+    queryFn: () => matchApi.getDismissed(),
+    enabled,
   });
 }

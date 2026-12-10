@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -140,3 +141,31 @@ class ImplicitFeedbackResponse(BaseModel):
     status: str
     job_hash: str
     action: str
+
+
+# #102-#104: descarte en lote y papelera. El tope es el del core
+# (`MAX_DISMISSAL_BATCH`): una página visible nunca pasa de ahí.
+MAX_DISMISSAL_BATCH = 500
+
+
+class DismissalsRequest(BaseModel):
+    job_hashes: list[str] = Field(min_length=1, max_length=MAX_DISMISSAL_BATCH)
+    action: Literal["dismiss", "restore"]
+
+
+class DismissalsResponse(BaseModel):
+    applied: list[str]
+    skipped: list[str]
+
+
+class DismissedItem(BaseModel):
+    job_hash: str
+    title: str
+    company: str
+    source: str | None
+    dismissed_at: datetime
+
+
+class DismissalsTrashResponse(BaseModel):
+    undo_hours: int
+    items: list[DismissedItem]

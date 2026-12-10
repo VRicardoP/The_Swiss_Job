@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conFeedbackAplicado } from "./useMatch";
+import { conFeedbackAplicado, sinDescartadas } from "./useMatch";
 
 const pagina = () => ({
   data: [
@@ -34,5 +34,18 @@ describe("conFeedbackAplicado (A-52)", () => {
     const original = pagina();
     expect(conFeedbackAplicado(original, "zzz", "thumbs_down")).toBe(original);
     expect(conFeedbackAplicado(undefined, "a", "thumbs_up")).toBeUndefined();
+  });
+});
+
+describe("sinDescartadas (#102-#104)", () => {
+  it("saca las descartadas y descuenta el total", () => {
+    const nueva = sinDescartadas(pagina(), ["a", "zz"]);
+    expect(nueva.data.map((m) => m.job_hash)).toEqual(["b"]);
+    expect(nueva.total).toBe(1);
+  });
+
+  it("sin coincidencias devuelve la misma página", () => {
+    const original = pagina();
+    expect(sinDescartadas(original, ["zz"])).toBe(original);
   });
 });
