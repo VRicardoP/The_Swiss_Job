@@ -110,6 +110,23 @@ _EVALS_SQL = (
     "               LIMIT :tope)"
 )
 
+# #57 (2026-12-10): observaciones de búsquedas guardadas cuya vacante está
+# ARCHIVADA y NO fusionada. Nadie las vuelve a leer: la consulta de la búsqueda
+# sólo clasifica vacantes vivas (`saved_search_query.py`), archivar es terminal
+# (nada pone `archived_at` a NULL) y la fusión exige las dos partes sin archivar
+# (`dedup_merge.py`). Las de vacantes FUSIONADAS se quedan: el CTE `consumed`
+# de `search_execution.py` parte de ellas para no volver a avisar de la
+# superviviente. Sin días de retención: no hay auditoría que las pida.
+# Medido en producción el 2026-12-10: 573.119 de 1.865.639 filas (246 MB la
+# tabla) y unas 10.000 nuevas al día; el predicado cuesta 0,48 s con el tope.
+_OBSERVATIONS_SQL = (
+    "DELETE FROM saved_search_observations "
+    "WHERE ctid IN (SELECT o.ctid FROM saved_search_observations o "
+    "               JOIN vacancies v ON v.id = o.vacancy_id "
+    "               WHERE v.archived_at IS NOT NULL AND v.merged_into IS NULL "
+    "               LIMIT :tope)"
+)
+
 
 async def purge_retention(session: AsyncSession) -> dict:
     """Una pasada de retención. Devuelve conteos JSON-serializables (tarea).
@@ -133,8 +150,9 @@ async def purge_retention(session: AsyncSession) -> dict:
         "entregas": await borrar(_DELIVERIES_SQL, outbox_dias),
         "eventos": await borrar(_OUTBOX_SQL, outbox_dias),
         "evaluaciones": await borrar(_EVALS_SQL, evals_dias),
+        "observaciones": await borrar(_OBSERVATIONS_SQL, 0),
         "tope_por_pasada": tope,
     }
-    if any(result[k] for k in ("entregas", "eventos", "evaluaciones")):
+    if any(result[k] for k in ("entregas", "eventos", "evaluaciones", "observaciones")):
         logger.info("purge_retention: %s", result)
     return result
