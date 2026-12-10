@@ -432,6 +432,7 @@ async def list_vacancies(
     city: str | None = Query(None, max_length=200),
     category: str | None = Query(None, pattern=r"^(?:[A-M]|otros)$"),
     since: datetime | None = Query(None),
+    exclude_dismissed_for: uuid.UUID | None = Query(None),
 ):
     """Feed/búsqueda de catálogo (C-API-R): corpus GLOBAL (cualquier credencial
     con vacancies:read; sin ownership) — solo vacantes ACTIVAS y presentables
@@ -479,6 +480,23 @@ async def list_vacancies(
         q, source, remote, country, city, category, since
     )
     where = ["v.archived_at IS NULL", "v.merged_into IS NULL"] + where
+    if exclude_dismissed_for is not None:
+        # El catálogo es global y no sabe de perfiles; sin esto, una oferta que
+        # el usuario descartó seguiría en sus ventanas de bolsas y búsqueda
+        # (#102). El perfil tiene que ser del consumidor: 404 si no, como en
+        # el feed, para no confirmar perfiles ajenos.
+        owner = await session.scalar(
+            sa.text("SELECT consumer_id FROM profiles WHERE id = :pid"),
+            {"pid": exclude_dismissed_for},
+        )
+        if owner is None or owner != principal.consumer_id:
+            raise error_404("perfil")
+        where.append(
+            "NOT EXISTS (SELECT 1 FROM profile_vacancy_state ds "
+            "WHERE ds.profile_id = :dismissed_for AND ds.vacancy_id = v.id "
+            "AND ds.dismissed_at IS NOT NULL)"
+        )
+        params["dismissed_for"] = exclude_dismissed_for
     # Se pide UNA fila de más (limit+1) SOLO para saber si hay página siguiente
     # (P2 rev. externa C-API-R): emitir cursor cuando len(rows)==limit mentía en
     # el múltiplo exacto (justo `limit` filas ⇒ cursor pero la página siguiente

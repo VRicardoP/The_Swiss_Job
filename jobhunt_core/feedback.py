@@ -53,21 +53,33 @@ def effective_feedback_batch_sql(profile):
 
 
 async def set_vacancy_feedback(session, profile_id, vacancy_id, feedback):
+    await set_vacancies_feedback(session, profile_id, [vacancy_id], feedback)
+
+
+async def set_vacancies_feedback(session, profile_id, vacancy_ids, feedback):
+    """Misma escritura que una a una, en DOS sentencias para todo el lote.
+
+    El descarte en lote (#103-#104) llega con hasta 500 vacantes: una sentencia
+    por vacante serían mil viajes a la base dentro de la transacción que
+    retiene el bloqueo del perfil.
+    """
+    params = {
+        "p": profile_id,
+        "vs": [str(v) for v in vacancy_ids],
+        "feedback": feedback,
+        "negative": feedback in {"thumbs_down", "dismissed"},
+    }
     await session.execute(
         sa.text(
             "INSERT INTO profile_vacancy_state (profile_id,vacancy_id,feedback,dismissed_at,updated_at,feedback_recorded_at) "
-            "VALUES (:p,:v,:feedback,CASE WHEN :negative THEN clock_timestamp() END,clock_timestamp(),clock_timestamp()) "
+            "SELECT :p,v,:feedback,CASE WHEN :negative THEN clock_timestamp() END,clock_timestamp(),clock_timestamp() "
+            "FROM unnest(CAST(:vs AS uuid[])) AS v "
             "ON CONFLICT (profile_id,vacancy_id) DO UPDATE SET feedback=excluded.feedback, "
             "dismissed_at=excluded.dismissed_at, "
             "feedback_recorded_at=excluded.feedback_recorded_at, "
             "updated_at=GREATEST(profile_vacancy_state.updated_at,clock_timestamp())"
         ),
-        {
-            "p": profile_id,
-            "v": vacancy_id,
-            "feedback": feedback,
-            "negative": feedback in {"thumbs_down", "dismissed"},
-        },
+        params,
     )
     # A canonical clear/like must not leave a contradictory school rejection.
     # No row is fabricated: historical observations retain their own identity.
@@ -76,8 +88,9 @@ async def set_vacancy_feedback(session, profile_id, vacancy_id, feedback):
             "UPDATE school_applications a SET feedback=:feedback,version=a.version+1,"
             "feedback_recorded_at=clock_timestamp(),"
             "updated_at=GREATEST(a.updated_at,clock_timestamp()) FROM school_job_details j "
-            "WHERE j.id=a.school_job_id AND j.vacancy_id=:v AND a.profile_id=:p "
+            "WHERE j.id=a.school_job_id AND j.vacancy_id = ANY(CAST(:vs AS uuid[])) "
+            "AND a.profile_id=:p "
             "AND (a.feedback IS DISTINCT FROM :feedback OR a.feedback_recorded_at IS NULL)"
         ),
-        {"p": profile_id, "v": vacancy_id, "feedback": feedback},
+        {k: params[k] for k in ("p", "vs", "feedback")},
     )
