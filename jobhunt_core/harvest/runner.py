@@ -36,6 +36,7 @@ from jobhunt_core.harvest.admission import (
     ADMISSION_CURSOR_KEY,
     admission_window,
     admit_listings,
+    filter_listings,
 )
 from jobhunt_core.harvest.admission import title_filter_enabled
 from jobhunt_core.harvest.provider import (
@@ -213,6 +214,8 @@ async def run_scope(
             result = await admit_listings(
                 session, provider.name, result, window, filter_titles=filter_titles
             )
+            if settings.CORE_ADMISSION_FILTERS_ENABLED:
+                result = await filter_listings(session, provider.name, result)
             await sink.handle(session, scope_id, result.listings)
             if provider.name.startswith("swiss_schools_"):
                 from jobhunt_core.school_ingest import project_native_listings

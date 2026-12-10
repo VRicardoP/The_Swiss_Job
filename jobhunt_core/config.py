@@ -180,6 +180,9 @@ class CoreSettings(BaseSettings):
     # tablas que el dispatcher y el matching están usando. Lo que sobre se lo
     # lleva la pasada siguiente.
     CORE_RETENTION_MAX_ROWS: int = Field(20_000, gt=0)
+    # Filtros de admisión compartidos (#106-#107). Apagado: la lista se puede
+    # declarar y previsualizar, pero ni la descarga ni lo almacenado cambian.
+    CORE_ADMISSION_FILTERS_ENABLED: bool = False
 
     model_config = {"extra": "ignore"}
 

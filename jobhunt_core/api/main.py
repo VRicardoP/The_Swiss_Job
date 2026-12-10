@@ -32,6 +32,7 @@ from jobhunt_core.database import engine
 from jobhunt_core.api.v1_profile_snapshot import router as profile_snapshot_router
 from jobhunt_core.api.v1_harvest import router as harvest_router
 from jobhunt_core.api.v1_jsearch import router as jsearch_router
+from jobhunt_core.api.v1_admission import router as admission_router
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ app.include_router(listing_references_router)
 app.include_router(profile_snapshot_router)
 app.include_router(harvest_router)
 app.include_router(jsearch_router)
+app.include_router(admission_router)
 
 
 @app.exception_handler(ApiError)

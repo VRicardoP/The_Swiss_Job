@@ -218,3 +218,41 @@ async def admit_listings(
         complete=result.complete and not missing_dates,
         error=result.error or ("admission_missing_dates" if missing_dates else None),
     )
+
+
+async def filter_listings(session, source, result):
+    """Filtros compartidos al DESCARGAR (#106-#107; ver `admission_filters`).
+
+    Lo que casa un filtro no se persiste, salvo que su vacante la conserve un
+    usuario. Corre tras `admit_listings`, dentro de la misma transacción con el
+    scope bloqueado; la cuenta viaja con las de admisión en el cursor del run.
+    """
+    from jobhunt_core import admission_filters
+
+    if source.startswith(admission_filters.SCHOOL_SOURCE_PREFIX):
+        return result
+    patterns = await admission_filters.load_patterns(session)
+    if not patterns:
+        return result
+    matched = [
+        row
+        for row in result.listings
+        if admission_filters.title_matches(
+            extract_identity(source, row.payload)[0], patterns
+        )
+    ]
+    if not matched:
+        return result
+    kept = await admission_filters.kept_listing_ids(
+        session, source, [row.external_id for row in matched]
+    )
+    dropped = {id(row) for row in matched if row.external_id not in kept}
+    counts = {
+        **result.next_cursor.get(ADMISSION_CURSOR_KEY, {}),
+        "filtered_shared": len(dropped),
+    }
+    return replace(
+        result,
+        listings=tuple(row for row in result.listings if id(row) not in dropped),
+        next_cursor={**result.next_cursor, ADMISSION_CURSOR_KEY: counts},
+    )
