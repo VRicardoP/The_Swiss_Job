@@ -167,6 +167,11 @@ class Settings(BaseSettings):
     DB_TASK_POOL_SIZE: int = 2
     DB_TASK_MAX_OVERFLOW: int = 3
 
+    # Recicla el hijo prefork cada N tareas para acotar fugas; 0 = nunca
+    # (`worker-ai` lo pone a 0). A-67: antes se leía con os.getenv y ni el
+    # `.env.prod.example` generado ni su test podían verlo.
+    CELERY_MAX_TASKS_PER_CHILD: int = Field(default=200, ge=0)
+
     # A-45: `GROQ_CONCURRENCY` (TD-22) se retiró el 2026-11-04. Barrido de las
     # 69 claves de `Settings` contra todo el repo: era la única SIN UN SOLO
     # LECTOR, ni en código ni en tests. Sobrevivió a la limpieza de DT-148 B3,
