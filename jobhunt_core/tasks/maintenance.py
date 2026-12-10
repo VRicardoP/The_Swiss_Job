@@ -16,6 +16,7 @@ from jobhunt_core.config import settings
 from jobhunt_core.dedup import scan_semantic_candidates_batch
 from jobhunt_core.dedup_merge import load_rejected, merge_batch
 from jobhunt_core.retention import purge_retention
+from jobhunt_core import vacancy_purge
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,46 @@ async def _translate_titles_impl() -> dict:
 
     async with task_session_factory() as factory:
         return await run_pass(factory)
+
+
+@celery_app.task(name="jobhunt.maintenance.purge_vacancies")
+def purge_vacancies_task() -> dict:
+    """Purga física de archivadas (#105, jobhunt_core/vacancy_purge.py)."""
+    return asyncio.run(_purge_vacancies())
+
+
+async def _purge_vacancies(session_factory=None) -> dict:
+    mode = settings.CORE_VACANCY_PURGE_MODE
+    if mode == "off":
+        return {"mode": mode}
+    if session_factory is None:
+        async with task_session_factory() as factory:
+            return await _purge_vacancies_with(factory, mode)
+    return await _purge_vacancies_with(session_factory, mode)
+
+
+async def _purge_vacancies_with(factory, mode: str) -> dict:
+    async with factory() as session:
+        result = {"mode": mode, **await vacancy_purge.census(session)}
+    if mode == "on":
+        # Un lote por transacción: lo confirmado se queda aunque el siguiente
+        # falle, y la pasada de mañana sigue donde se quedó.
+        cap = int(settings.CORE_RETENTION_MAX_ROWS)
+        deleted: dict[str, int] = {}
+        while deleted.get("vacancies", 0) < cap:
+            async with factory() as session:
+                batch = await vacancy_purge.purge_batch(
+                    session,
+                    min(vacancy_purge.PURGE_BATCH, cap - deleted.get("vacancies", 0)),
+                )
+                await session.commit()
+            for table, n in batch.items():
+                deleted[table] = deleted.get(table, 0) + n
+            if not batch["vacancies"]:
+                break
+        result["deleted"] = deleted
+    logger.info("purge_vacancies: %s", result)
+    return result
 
 
 @celery_app.task(name="jobhunt.maintenance.purge_retention")

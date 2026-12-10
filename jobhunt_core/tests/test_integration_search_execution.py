@@ -498,6 +498,7 @@ def test_retention_drops_only_observations_of_archived_vacancies(db):  # noqa: F
         f"Python archived {tag}",
         f"Python merged {tag}",
         f"Python survivor {tag}",
+        f"Python filtered {tag}",
     )
 
     async def go():
@@ -521,6 +522,16 @@ def test_retention_drops_only_observations_of_archived_vacancies(db):  # noqa: F
             archived = ids[f"Python archived {tag}"]
             merged = ids[f"Python merged {tag}"]
             survivor = ids[f"Python survivor {tag}"]
+            filtered = ids[f"Python filtered {tag}"]
+            # Archivada por un filtro compartido: quitarlo la restaura, así que
+            # su observación tiene que seguir ahí para no volver a avisar.
+            await s.execute(
+                sa.text(
+                    "UPDATE vacancies SET archived_at=now(), "
+                    "archived_reason='filter:' || gen_random_uuid() WHERE id=:id"
+                ),
+                {"id": filtered},
+            )
             await s.execute(
                 sa.text("UPDATE vacancies SET archived_at=now() WHERE id=:id"),
                 {"id": archived},
@@ -546,7 +557,7 @@ def test_retention_drops_only_observations_of_archived_vacancies(db):  # noqa: F
                 ).scalars()
             )
             assert archived not in kept
-            assert {merged, survivor} <= kept
+            assert {merged, survivor, filtered} <= kept
             # Ni la archivada vuelve a observarse ni la fusión fabrica novedad.
             assert (await run(s, sid, tenant))["matches"] == 0
 

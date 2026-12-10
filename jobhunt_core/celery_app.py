@@ -77,6 +77,7 @@ celery_app.conf.update(
         "jobhunt.maintenance.dedup_lex_backfill": {"queue": "core.default"},
         "jobhunt.maintenance.dedup_revalidate_by_rule": {"queue": "core.default"},
         "jobhunt.maintenance.purge_retention": {"queue": "core.default"},
+        "jobhunt.maintenance.purge_vacancies": {"queue": "core.default"},
         "jobhunt.maintenance.translate_titles": {"queue": "core.default"},
         # La recuperación nativa drena embeddings y ejecuta matching. La
         # misma cola garantiza que sólo el worker de modelo
@@ -186,6 +187,14 @@ celery_app.conf.update(
         "maintenance-dedup-nightly": {
             "task": "jobhunt.maintenance.dedup_nightly",
             "schedule": crontab(hour=0, minute=30),
+        },
+        # #105: purga física de archivadas, DESPUÉS del archive-sweep (05:35)
+        # para recoger lo que acaba de archivarse y ANTES de la materialización
+        # (06:15) para no puntuar lo que se va a borrar. En `dry_run` (por
+        # defecto) sólo cuenta. Ver jobhunt_core/vacancy_purge.py.
+        "maintenance-purge-vacancies": {
+            "task": "jobhunt.maintenance.purge_vacancies",
+            "schedule": crontab(hour=5, minute=50),
         },
         # O-4: retención de outbox/entregas/inbox sombra/evaluaciones. DESPUÉS
         # del cierre de ciclo de las 06:05 — el ciclo cuenta evaluaciones y
