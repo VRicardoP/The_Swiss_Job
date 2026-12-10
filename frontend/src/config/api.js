@@ -430,8 +430,11 @@ export const analyticsApi = {
 }
 
 export const matchApi = {
-  getFacets() {
-    return authRequest("/match/facets");
+  getFacets(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    const query = qs.toString();
+    return authRequest(`/match/facets${query ? `?${query}` : ""}`);
   },
 
   getResults(params = {}) {
@@ -439,9 +442,22 @@ export const matchApi = {
     if (params.limit) qs.set("limit", params.limit);
     if (params.offset !== undefined) qs.set("offset", params.offset);
     if (params.category) qs.set("category", params.category);
+    if (params.q) qs.set("q", params.q);
     if (params.translate === false) qs.set("translate", "false");
     const query = qs.toString();
     return authRequest(`/match/results${query ? `?${query}` : ""}`);
+  },
+
+  // #102-#104: descarte en lote (y recuperación) y papelera de 24 h.
+  setDismissals(jobHashes, action) {
+    return authRequest("/match/dismissals", {
+      method: "POST",
+      body: JSON.stringify({ job_hashes: jobHashes, action }),
+    });
+  },
+
+  getDismissed() {
+    return authRequest("/match/dismissals");
   },
 
   submitFeedback(jobHash, feedback) {
@@ -471,6 +487,28 @@ export const matchApi = {
     if (params.translate === false) qs.set("translate", "false");
     const query = qs.toString();
     return authRequest(`/match/saved${query ? `?${query}` : ""}`);
+  },
+};
+
+// #106-#107: filtros de admisión COMPARTIDOS — retiran ofertas para todos
+// los perfiles, distintos de los filtros de exclusión de cada uno.
+export const admissionFiltersApi = {
+  list() {
+    return authRequest("/admission-filters");
+  },
+
+  preview(pattern) {
+    return authRequest("/admission-filters/preview", {
+      method: "POST",
+      body: JSON.stringify({ pattern }),
+    });
+  },
+
+  declare(patterns) {
+    return authRequest("/admission-filters", {
+      method: "PUT",
+      body: JSON.stringify({ patterns }),
+    });
   },
 };
 

@@ -1,0 +1,66 @@
+"""Cliente de los filtros de admisión compartidos del core (#106-#107).
+
+La lista es GLOBAL: la comparten todos los perfiles, también los de Portfolio,
+y retira ofertas para todos. Por eso sólo la escribe un usuario con vínculo a
+un perfil del core, que es un alta de operador (`jobhunt_profile_map`): una
+cuenta recién registrada no puede tocarla.
+"""
+
+import httpx
+from fastapi import HTTPException, status
+
+from config import settings
+from services.matching.core_client import default_client_factory
+from services.matching.identity import resolve_core_profile_id
+from services.matching.port import CoreUnavailableError
+
+
+class CoreAdmissionFilters:
+    def __init__(self, db, client_factory=None):
+        self._db = db
+        self._client_factory = client_factory or default_client_factory
+
+    async def _request(self, method, path, **kwargs):
+        if (
+            self._client_factory is default_client_factory
+            and not settings.CORE_CONSUMER_KEY
+        ):
+            raise CoreUnavailableError("CORE_CONSUMER_KEY no configurada")
+        try:
+            async with self._client_factory() as client:
+                response = await client.request(method, path, **kwargs)
+        except httpx.HTTPError as exc:
+            raise CoreUnavailableError("core inaccesible para filtros") from exc
+        if response.status_code == 400:
+            # El core rechaza el patrón (corto, demasiados): es un error del
+            # usuario y se le cuenta tal cual.
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=response.json().get("message", "patrón no válido"),
+            )
+        if response.status_code != 200:
+            raise CoreUnavailableError(
+                f"core devolvió {response.status_code} para filtros"
+            )
+        return response.json()
+
+    async def require_operator_link(self, user_id):
+        if await resolve_core_profile_id(self._db, user_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Shared filters require an enrolled profile",
+            )
+
+    async def current(self):
+        return await self._request("GET", "/admission-filters")
+
+    async def preview(self, pattern: str):
+        return await self._request(
+            "POST", "/admission-filters/preview", json={"pattern": pattern}
+        )
+
+    async def declare(self, user_id, patterns: list[str]):
+        await self.require_operator_link(user_id)
+        return await self._request(
+            "PUT", "/admission-filters", json={"patterns": patterns}
+        )

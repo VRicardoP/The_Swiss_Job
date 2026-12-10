@@ -466,8 +466,11 @@ class CoreMatching:
         # pasar por fresca.
         return len(items)
 
-    async def facets(self, user_id: uuid.UUID) -> dict:
+    async def facets(self, user_id: uuid.UUID, q: str | None = None) -> dict:
         core_profile_id = await self._core_profile(user_id)
+        if q:
+            # #101: una búsqueda no se cachea; cada texto es otra consulta.
+            return await self._fetch_facets(core_profile_id, q=q)
         cached = _facets_cache.get(str(core_profile_id))
         if cached is not None and _warm_cache_is_fresh(cached[1]):
             return _copy_facets(cached[0])
@@ -506,11 +509,14 @@ class CoreMatching:
             raise CoreUnavailableError("CORE_CONSUMER_KEY no configurada")
         return core_profile_id
 
-    async def _fetch_facets(self, core_profile_id: uuid.UUID) -> dict:
+    async def _fetch_facets(
+        self, core_profile_id: uuid.UUID, q: str | None = None
+    ) -> dict:
         try:
             async with self._client_factory() as client:
                 response = await client.get(
-                    f"/profiles/{core_profile_id}/matches/facets"
+                    f"/profiles/{core_profile_id}/matches/facets",
+                    params={"q": q} if q else None,
                 )
         except httpx.HTTPError as exc:
             raise CoreUnavailableError(f"core /v1 inaccesible: {exc}") from exc
@@ -523,6 +529,8 @@ class CoreMatching:
             payload = _FacetsDTO.model_validate(response.json()).model_dump(mode="json")
         except _PAYLOAD_ERRORS as exc:
             raise CoreUnavailableError("payload invalido de facetas del core") from exc
+        if q:
+            return payload
         pid = str(core_profile_id)
         if len(_facets_cache) >= _FEED_CACHE_MAX and pid not in _facets_cache:
             _facets_cache.clear()
@@ -535,6 +543,7 @@ class CoreMatching:
         limit: int = 20,
         offset: int = 0,
         category: str | None = None,
+        q: str | None = None,
     ) -> tuple[list[dict], int]:
         core_profile_id = await resolve_core_profile_id(self._db, user_id)
         if core_profile_id is None:
@@ -558,7 +567,8 @@ class CoreMatching:
         pid = str(core_profile_id)
         cached = _feed_cache.get(pid)
         if (
-            category is not None
+            q is None
+            and category is not None
             and category != "__watchlist"
             and cached is not None
             and _warm_cache_is_fresh(_feed_verified_at.get(pid, 0))
@@ -576,6 +586,7 @@ class CoreMatching:
                 needed,
                 category=category,
                 category_window=offset + limit if category is not None else None,
+                q=q,
             )
         # Identidad por item (candidatos DETERMINISTAS: cualquier listing
         # `legacy:*`, no solo el primary). Los errores de FORMA del payload se
@@ -694,6 +705,7 @@ class CoreMatching:
         needed: int | None = None,
         category: str | None = None,
         category_window: int | None = None,
+        q: str | None = None,
     ) -> tuple[list[dict], int | None]:
         """Recorre el feed con un presupuesto TOTAL de tiempo.
 
@@ -711,6 +723,7 @@ class CoreMatching:
                     needed,
                     category=category,
                     category_window=category_window,
+                    q=q,
                 )
         except TimeoutError as exc:
             raise CoreUnavailableError(
@@ -724,8 +737,12 @@ class CoreMatching:
         needed: int | None = None,
         category: str | None = None,
         category_window: int | None = None,
+        q: str | None = None,
     ) -> tuple[list[dict], int | None]:
         """Recorre el feed por keyset; cache de paginas por ETag.
+
+        Con `q` (#101) el recorrido no consulta la versión ni se cachea: la
+        versión describe el feed ENTERO, no el resultado de una búsqueda.
 
         `needed` = cuantos items necesita el llamante (offset + limit). Cuando
         lo indica Y el core informa del total de su feed, se deja de paginar al
@@ -760,7 +777,11 @@ class CoreMatching:
             # cuesta 18 peticiones y 11,5 s: ahi compensa de sobra.
             version: str | None = None
             version_total: int | None = None
-            if category is None and (needed is None or needed > FEED_PAGE_LIMIT):
+            if (
+                category is None
+                and q is None
+                and (needed is None or needed > FEED_PAGE_LIMIT)
+            ):
                 declarada = await self._feed_version(client, core_profile_id)
                 if declarada is not None:
                     version, version_total = declarada
@@ -789,6 +810,7 @@ class CoreMatching:
                     cursor,
                     category=category,
                     page_limit=category_page_limit,
+                    q=q,
                 )
                 page_items = page.get("items") or []
                 if not isinstance(page_items, list):
@@ -971,11 +993,14 @@ class CoreMatching:
         cursor: str | None,
         category: str | None = None,
         page_limit: int | None = None,
+        q: str | None = None,
     ) -> dict:
         page_key = cursor or ""
         if category is not None:
             page_limit = page_limit or 50
             page_key = f"category:{category}:limit:{page_limit}:{page_key}"
+        if q:
+            page_key = f"q:{q}:{page_key}"
         cache_key = (str(core_profile_id), page_key)
         generation = (_cache_generation, _profile_generations.get(cache_key[0], 0))
         cached = _etag_cache.get(cache_key)
@@ -987,6 +1012,8 @@ class CoreMatching:
             params["cursor"] = cursor
         if category is not None:
             params["category"] = category
+        if q:
+            params["q"] = q
         try:
             resp = await client.get(
                 f"/profiles/{core_profile_id}/matches",
