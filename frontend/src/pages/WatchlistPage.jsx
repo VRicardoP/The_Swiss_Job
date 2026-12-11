@@ -9,14 +9,17 @@ import {
   Calendar,
   ChevronRight,
   Loader2,
+  Search,
 } from "lucide-react";
 import { matchApi, watchlistApi } from "../config/api";
 import { useMatchFacets } from "../hooks/useMatch";
+import { filterMatchesByText } from "../utils/matchText";
 import {
   Badge,
   Button,
   Card,
   EmptyState,
+  Input,
   QueryState,
   PageHeader,
   Skeleton,
@@ -50,6 +53,7 @@ const NEXT = {
 export default function WatchlistPage() {
   const qc = useQueryClient();
   const [statusFilter, setStatusFilter] = useState("all");
+  const [text, setText] = useState("");
   const [openDraft, setOpenDraft] = useState(null); // job_hash with open drawer
   // A-54: el fallo de la descarga se pintaba con un `alert()` bloqueante.
   const [icsError, setIcsError] = useState(null);
@@ -90,19 +94,22 @@ export default function WatchlistPage() {
     );
   }, [results, conFacetas]);
 
+  // #101: búsqueda en cliente; la watchlist ya está entera (hasta 500).
+  const shown = useMemo(() => filterMatchesByText(watchlist, text), [watchlist, text]);
+
   const byStatus = useMemo(() => {
     const m = new Map();
-    for (const r of watchlist) {
+    for (const r of shown) {
       const s = r.application_status || "detected";
       if (!m.has(s)) m.set(s, []);
       m.get(s).push(r);
     }
     return m;
-  }, [watchlist]);
+  }, [shown]);
 
   const visible =
     statusFilter === "all"
-      ? watchlist
+      ? shown
       : byStatus.get(statusFilter) ?? [];
 
   const setStatus = useMutation({
@@ -153,12 +160,24 @@ export default function WatchlistPage() {
         </p>
       )}
 
+      <div className="mb-4">
+        <Input
+          type="search"
+          label="Search the watchlist"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Title, school or location"
+          leftIcon={<Search className="h-4 w-4" />}
+          maxLength={200}
+        />
+      </div>
+
       {/* Filtro por estado */}
       <div className="mb-4 flex flex-wrap gap-2">
         <FilterPill
           active={statusFilter === "all"}
           label="All"
-          count={watchlist.length}
+          count={shown.length}
           onClick={() => setStatusFilter("all")}
         />
         {STATES.map((s) => {
@@ -188,11 +207,19 @@ export default function WatchlistPage() {
           </div>
         }
         vacio={
-          <EmptyState
-            icon={GraduationCap}
-            title="No vacancies in the watchlist yet"
-            description="New vacancies from the watched Swiss schools will appear here."
-          />
+          text.trim() ? (
+            <EmptyState
+              icon={Search}
+              title="No vacancies match your search"
+              description="Try another title, school or location."
+            />
+          ) : (
+            <EmptyState
+              icon={GraduationCap}
+              title="No vacancies in the watchlist yet"
+              description="New vacancies from the watched Swiss schools will appear here."
+            />
+          )
         }
       >
         <div className="space-y-3">

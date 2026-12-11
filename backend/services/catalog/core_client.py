@@ -205,6 +205,8 @@ def _feed_query(params: CatalogSearchParams) -> dict:
         # content lleva SIEMPRE. Se envía como `city` porque es el nombre del
         # parámetro, no porque el dato sea una ciudad: es texto libre.
         query["city"] = params.location
+    if params.exclude_dismissed_for is not None:
+        query["exclude_dismissed_for"] = str(params.exclude_dismissed_for)
     return query
 
 
@@ -445,7 +447,16 @@ class CoreCatalog:
     async def _fetch_page(self, client: httpx.AsyncClient, query: dict) -> dict:
         cache_key = tuple(sorted(query.items()))
         cached = _etag_cache.get(cache_key)
-        if cached and time.monotonic() - cached[2] <= _PAGE_FRESH_SECONDS:
+        # Una página que excluye descartes no se sirve de la ventana de
+        # frescura: la caché es de CADA proceso de gunicorn y un descarte no
+        # puede vaciar la del otro, que volvería a enseñar la oferta durante
+        # 60 s. Se revalida siempre (el ETag sigue ahorrando el cuerpo).
+        fresh_allowed = "exclude_dismissed_for" not in query
+        if (
+            cached
+            and fresh_allowed
+            and time.monotonic() - cached[2] <= _PAGE_FRESH_SECONDS
+        ):
             return cached[1]
         headers = {"If-None-Match": cached[0]} if cached else {}
         resp = await _request_page(client, query, headers)

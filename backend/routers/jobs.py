@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.security import get_current_user
 from database import get_db
 from schemas.job import JobResponse, JobSearchResponse
+from models.user import User
 from services.catalog import (
     CatalogError,
     CatalogSearchParams,
@@ -26,6 +27,7 @@ from services.catalog import (
     CoreUnavailableError,
     resolve_catalog,
 )
+from services.matching.identity import resolve_core_profile_id
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,7 @@ def _catalog_http_error(exc: CatalogError) -> HTTPException:
 @router.get("/search", response_model=JobSearchResponse)
 async def search_jobs(
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
     q: str | None = Query(None, max_length=200),
     source: str | None = Query(None),
     remote_only: bool = Query(False),
@@ -81,6 +84,8 @@ async def search_jobs(
         source=source,
         remote_only=remote_only,
         location=location,
+        # #102: sin vínculo con un perfil del core no hay descartes que quitar.
+        exclude_dismissed_for=await resolve_core_profile_id(db, user.id),
         limit=limit,
         offset=offset,
     )

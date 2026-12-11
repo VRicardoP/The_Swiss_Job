@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Bookmark, Sparkles } from "lucide-react";
+import { Bookmark, Search, Sparkles } from "lucide-react";
 import {
   useSavedJobs,
   useSubmitFeedback,
@@ -13,8 +13,10 @@ import {
   CATEGORY_MAP,
   groupByCategory,
 } from "../utils/jobCategories";
+import { filterMatchesByText } from "../utils/matchText";
 import {
   EmptyState,
+  Input,
   LinkButton,
   PageHeader,
   SkeletonCard,
@@ -41,11 +43,14 @@ export default function SavedJobsPage() {
   const submitImplicit = useSubmitImplicit();
 
   const [activeCategory, setActiveCategory] = useState(null);
+  const [text, setText] = useState("");
 
   const allSaved = useMemo(() => results?.data ?? [], [results?.data]);
   const total = results?.total ?? 0;
+  // #101: la lista ya está entera en cliente; filtrar aquí no pide nada.
+  const shown = useMemo(() => filterMatchesByText(allSaved, text), [allSaved, text]);
 
-  const grouped = useMemo(() => groupByCategory(allSaved), [allSaved]);
+  const grouped = useMemo(() => groupByCategory(shown), [shown]);
 
   const tabItems = useMemo(() => {
     const items = CATEGORIES.filter(
@@ -150,6 +155,22 @@ export default function SavedJobsPage() {
       {/* Categorías */}
       {!isLoading && !isError && allSaved.length > 0 && (
         <>
+          <div className="mt-6">
+            <Input
+              type="search"
+              label="Search your saved jobs"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Title, company or location"
+              leftIcon={<Search className="h-4 w-4" />}
+              maxLength={200}
+            />
+            {shown.length === 0 && (
+              <p role="status" className="mt-2 text-sm text-text-secondary">
+                No saved jobs match “{text.trim()}”.
+              </p>
+            )}
+          </div>
           <section className="mt-6">
             <h2 className="mb-3 text-sm font-medium text-text-secondary">
               Filter by category

@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { Link } from "react-router-dom";
-import { MapPin, Globe2, Building2 } from "lucide-react";
+import { MapPin, Globe2, Building2, X } from "lucide-react";
 import { Avatar, Badge, cn } from "./ui";
 
 function formatSalary(min, max) {
@@ -24,10 +24,34 @@ function formatPosted(iso) {
   return `${Math.floor(days / 30)}mo`;
 }
 
-function JobCard({ job }) {
+function JobCard({ job, onDismiss }) {
   const salary = formatSalary(job.salary_min_chf, job.salary_max_chf);
   const posted = formatPosted(job.published_at || job.created_at);
 
+  if (!onDismiss) return <JobLink job={job} salary={salary} posted={posted} />;
+  // #102: el botón va FUERA del enlace: un botón dentro de <a> no es HTML
+  // válido y el clic navegaría además de descartar.
+  return (
+    <div className="relative">
+      <JobLink job={job} salary={salary} posted={posted} className="pr-11 sm:pr-12" />
+      <button
+        type="button"
+        onClick={() => onDismiss(job.hash)}
+        title="Dismiss (recoverable for 24 h)"
+        aria-label={`Dismiss ${job.title}`}
+        className={cn(
+          "absolute right-2 top-2 rounded-md p-1.5 text-text-tertiary",
+          "transition-colors hover:bg-surface-tertiary hover:text-text-primary",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink",
+        )}
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function JobLink({ job, salary, posted, className }) {
   return (
     <Link
       to={`/job/${job.hash}`}
@@ -36,6 +60,7 @@ function JobCard({ job }) {
         "transition-all duration-150",
         "hover:border-border-strong hover:shadow-card-hover",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-surface-secondary",
+        className,
       )}
     >
       <div className="flex gap-3 sm:gap-4">

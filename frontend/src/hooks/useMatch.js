@@ -109,6 +109,29 @@ export function sinDescartadas(page, jobHashes) {
   return { ...page, data, total };
 }
 
+// #102: lo mismo para las páginas infinitas de la búsqueda del catálogo
+// (`["jobs", …]`), cuyas ofertas se identifican por `hash`.
+export function sinDescartadasDeBusqueda(data, jobHashes) {
+  if (!Array.isArray(data?.pages)) return data;
+  const gone = new Set(jobHashes);
+  let removed = 0;
+  const pages = data.pages.map((page) => {
+    if (!Array.isArray(page?.data)) return page;
+    const data = page.data.filter((job) => !gone.has(job.hash));
+    removed += page.data.length - data.length;
+    return data.length === page.data.length ? page : { ...page, data };
+  });
+  if (removed === 0) return data;
+  return {
+    ...data,
+    pages: pages.map((page) =>
+      typeof page?.total === "number"
+        ? { ...page, total: page.total - removed }
+        : page,
+    ),
+  };
+}
+
 // #102-#104: descartar o recuperar varias. Lo descartado sale de las páginas
 // en caché al confirmarse; recuperar exige volver a pedirlas (la oferta
 // reaparece en su sitio del ranking, que sólo el servidor conoce).
@@ -122,8 +145,12 @@ export function useDismissals() {
         qc.setQueriesData({ queryKey: ["match-results"] }, (page) =>
           sinDescartadas(page, applied),
         );
+        qc.setQueriesData({ queryKey: ["jobs"] }, (data) =>
+          sinDescartadasDeBusqueda(data, applied),
+        );
       } else {
         qc.invalidateQueries({ queryKey: ["match-results"] });
+        qc.invalidateQueries({ queryKey: ["jobs"] });
       }
       qc.invalidateQueries({ queryKey: ["match-facets"] });
       qc.invalidateQueries({ queryKey: ["match-dismissed"] });

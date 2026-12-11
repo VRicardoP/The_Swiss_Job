@@ -389,7 +389,15 @@ def test_los_filtros_del_dto_son_los_que_el_v1_sirve():
     catalogo no sirve. Si alguien le anade un campo, esto se pone rojo.
     """
     campos = set(CatalogSearchParams.__dataclass_fields__)
-    assert campos == {"q", "source", "remote_only", "location", "limit", "offset"}
+    assert campos == {
+        "q",
+        "source",
+        "remote_only",
+        "location",
+        "exclude_dismissed_for",  # #102: no es un filtro de contenido
+        "limit",
+        "offset",
+    }
 
 
 async def test_location_viaja_como_city_y_es_el_unico_filtro_de_ubicacion():
@@ -411,6 +419,36 @@ async def test_location_viaja_como_city_y_es_el_unico_filtro_de_ubicacion():
     await catalog.search(CatalogSearchParams(location="Zurich"))
     assert seen["city"] == "Zurich"
     assert "canton" not in seen
+
+
+async def test_excluir_descartes_viaja_y_no_se_sirve_de_la_cache_fresca():
+    """#102: el descarte de un proceso no puede vaciar la caché del otro, así
+    que una página que excluye descartes se revalida SIEMPRE con el core. Una
+    búsqueda sin perfil conserva la ventana de 60 s."""
+    calls: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((dict(request.url.params), request.headers.get("if-none-match")))
+        return httpx.Response(
+            200,
+            json={"items": [], "next_cursor": None, "total": 0},
+            headers={"etag": '"v1"'},
+        )
+
+    catalog = make_core_catalog(transport=httpx.MockTransport(handler))
+    profile = uuid.uuid4()
+    for _ in range(2):
+        await catalog.search(
+            CatalogSearchParams(q="dev", exclude_dismissed_for=profile)
+        )
+    assert len(calls) == 2
+    assert calls[0][0]["exclude_dismissed_for"] == str(profile)
+    assert calls[1][1] == '"v1"'  # revalida con el ETag, no pide el cuerpo a ciegas
+
+    calls.clear()
+    for _ in range(2):
+        await catalog.search(CatalogSearchParams(q="dev"))
+    assert len(calls) == 1 and "exclude_dismissed_for" not in calls[0][0]
 
 
 async def test_una_busqueda_sin_ubicacion_no_envia_city():
