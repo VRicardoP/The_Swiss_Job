@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search, SlidersHorizontal, X, Briefcase } from "lucide-react";
 import { useSearchStore } from "../stores/searchStore";
 import { useJobSearch } from "../hooks/useJobSearch";
+import { useDismissals } from "../hooks/useMatch";
 import JobCard from "../components/JobCard";
 import FilterPanel from "../components/FilterPanel";
 import {
@@ -82,6 +83,24 @@ export default function SearchPage() {
     isError,
     error,
   } = useJobSearch();
+
+  // #102: descartar desde la búsqueda, con «Undo» como en /match. La oferta
+  // sale de las páginas cargadas en `useDismissals`; el servidor ya la excluye.
+  const [notice, setNotice] = useState(null);
+  const { mutate: mutarDescartes, isPending: dismissing } = useDismissals();
+  const dismiss = useCallback(
+    (jobHashes, action = "dismiss") =>
+      mutarDescartes(
+        { jobHashes, action },
+        {
+          onSuccess: ({ applied }) =>
+            setNotice(applied.length > 0 ? { action, jobHashes: applied } : null),
+          onError: (err) => setNotice({ error: err.message }),
+        },
+      ),
+    [mutarDescartes],
+  );
+  const handleDismissOne = useCallback((jobHash) => dismiss([jobHash]), [dismiss]);
 
   const sentinelRef = useRef(null);
   const debouncedSetQ = useDebounce(setQ, 300);
@@ -214,6 +233,43 @@ export default function SearchPage() {
 
       {/* Listado */}
       <div className="mx-auto max-w-4xl px-4 py-5 sm:px-6 sm:py-6">
+        {notice && (
+          <div
+            role="status"
+            className={cn(
+              "mb-4 flex items-center gap-3 rounded-lg border p-3 text-sm",
+              notice.error
+                ? "border-error-border bg-error-light text-error"
+                : "border-border bg-surface-secondary text-text-primary",
+            )}
+          >
+            <span className="flex-1">
+              {notice.error
+                ? `Could not update: ${notice.error}`
+                : notice.action === "dismiss"
+                  ? "Offer dismissed."
+                  : "Offer restored."}
+            </span>
+            {notice.action === "dismiss" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={dismissing}
+                onClick={() => dismiss(notice.jobHashes, "restore")}
+              >
+                Undo
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-xs text-text-tertiary hover:text-text-primary"
+            >
+              Close
+            </button>
+          </div>
+        )}
+
         {isLoading && (
           <div className="space-y-3">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -247,7 +303,7 @@ export default function SearchPage() {
         {!isLoading && !isError && jobs.length > 0 && (
           <div className="space-y-3">
             {jobs.map((job) => (
-              <JobCard key={job.hash} job={job} />
+              <JobCard key={job.hash} job={job} onDismiss={handleDismissOne} />
             ))}
           </div>
         )}

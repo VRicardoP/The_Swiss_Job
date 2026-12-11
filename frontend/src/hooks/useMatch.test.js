@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { conFeedbackAplicado, sinDescartadas } from "./useMatch";
+import {
+  conFeedbackAplicado,
+  sinDescartadas,
+  sinDescartadasDeBusqueda,
+} from "./useMatch";
 
 const pagina = () => ({
   data: [
@@ -47,5 +51,32 @@ describe("sinDescartadas (#102-#104)", () => {
   it("sin coincidencias devuelve la misma página", () => {
     const original = pagina();
     expect(sinDescartadas(original, ["zz"])).toBe(original);
+  });
+});
+
+describe("sinDescartadasDeBusqueda (#102)", () => {
+  const paginas = () => ({
+    pageParams: [0, 2],
+    pages: [
+      { data: [{ hash: "a" }, { hash: "b" }], total: 4, offset: 0, limit: 2 },
+      { data: [{ hash: "c" }, { hash: "d" }], total: 4, offset: 2, limit: 2 },
+    ],
+  });
+
+  it("saca la descartada de cualquier página y descuenta el total en todas", () => {
+    const nueva = sinDescartadasDeBusqueda(paginas(), ["c"]);
+    expect(nueva.pages.flatMap((p) => p.data.map((j) => j.hash))).toEqual([
+      "a",
+      "b",
+      "d",
+    ]);
+    expect(nueva.pages.map((p) => p.total)).toEqual([3, 3]);
+    expect(nueva.pageParams).toEqual([0, 2]);
+  });
+
+  it("devuelve el mismo objeto si no había nada que quitar o no hay caché", () => {
+    const original = paginas();
+    expect(sinDescartadasDeBusqueda(original, ["zz"])).toBe(original);
+    expect(sinDescartadasDeBusqueda(undefined, ["a"])).toBeUndefined();
   });
 });

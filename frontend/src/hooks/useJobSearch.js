@@ -2,6 +2,16 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { jobsApi } from "../config/api";
 import { useSearchStore } from "../stores/searchStore";
 
+// #102: el siguiente offset es lo que hay en pantalla, no `offset + limit`.
+// El servidor excluye lo descartado, así que tras un descarte su lista se
+// corre una posición y `offset + limit` se saltaría una oferta. Sin
+// descartes, las dos cuentas coinciden.
+export function nextSearchOffset(lastPage, allPages) {
+  return lastPage.has_more
+    ? allPages.reduce((n, page) => n + page.data.length, 0)
+    : undefined;
+}
+
 export function useJobSearch() {
   const { q, source, location, remoteOnly } = useSearchStore();
 
@@ -18,8 +28,7 @@ export function useJobSearch() {
     queryKey: ["jobs", params],
     queryFn: ({ pageParam = 0 }) =>
       jobsApi.search({ ...params, offset: pageParam, limit: 20 }),
-    getNextPageParam: (lastPage) =>
-      lastPage.has_more ? lastPage.offset + lastPage.limit : undefined,
+    getNextPageParam: nextSearchOffset,
     initialPageParam: 0,
   });
 }

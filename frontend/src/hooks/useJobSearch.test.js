@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { useSearchStore } from "../stores/searchStore";
+import { nextSearchOffset } from "./useJobSearch";
 
 // DT-148 A18-01. El modo de fallo era este: la interfaz ofrecía nueve
 // controles —cantón, idioma, seniority, contrato, rango de salario y tres
@@ -94,5 +95,24 @@ describe("los chips reflejan los filtros que el store REALMENTE modela (A-36)", 
     // Y `location`, que es el que faltaba, sí.
     expect(modelados).toContain("location");
     expect(cuerpo).toContain("s.location");
+  });
+});
+
+describe("nextSearchOffset (#102)", () => {
+  it("sin descartes coincide con offset + limit", () => {
+    const pages = [{ data: [1, 2], offset: 0, limit: 2, has_more: true }];
+    expect(nextSearchOffset(pages[0], pages)).toBe(2);
+  });
+
+  it("tras un descarte pide desde lo que se ve, sin saltarse la oferta que sube", () => {
+    // Se cargaron 0-1 y se descartó una: el servidor ya la excluye, y su
+    // posición 1 es la que antes era la 2.
+    const pages = [{ data: [1], offset: 0, limit: 2, has_more: true }];
+    expect(nextSearchOffset(pages[0], pages)).toBe(1);
+  });
+
+  it("sin más páginas no pide nada", () => {
+    const pages = [{ data: [1, 2], offset: 0, limit: 2, has_more: false }];
+    expect(nextSearchOffset(pages[0], pages)).toBeUndefined();
   });
 });

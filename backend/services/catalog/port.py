@@ -9,6 +9,7 @@ dos endpoints publicos no podian servir nada. Cuando el nucleo las publique,
 vuelven con su contrato, no como una cota.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -47,6 +48,9 @@ class CatalogSearchParams:
     # `location` SÍ está en el 100 % de las canónicas y el `/v1` lo filtra
     # (substring ci), así que la búsqueda conserva filtro de ubicación.
     location: str | None = None
+    # #102: perfil del core cuyas ofertas descartadas no se sirven. El
+    # catálogo es global; sin esto lo descartado seguiría en la búsqueda.
+    exclude_dismissed_for: uuid.UUID | None = None
     limit: int = 20
     offset: int = 0
 
