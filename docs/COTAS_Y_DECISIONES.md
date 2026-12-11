@@ -571,3 +571,9 @@ Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
 | **El borrado GDPR en las copias de seguridad se cumple por caducidad, no por certificación**: un sujeto borrado desaparece de todas las copias como mucho a los 7 días | La copia diaria (`nas_backup_daily.sh`, cron 02:20) retiene 7 días y lo verifica cada noche (`BACKUP_OK`); certificar el borrado copia a copia exigiría reescribir archivos cerrados. `backup_erasure=not_confirmed` sigue visible en el recibo durante esa ventana, como pide `BORRADO_COORDINADO_E13.md` |
 | **El teléfono se publica** en `/cv/json-resume`, `/cv/html` y `/cv/pdf` de Portfolio | Decisión del propietario: es un dato de contacto profesional que quiere visible |
 | **`financejobs` no cierra por ausencia** | Su scope lleva `max_pages: 10` y nunca llega a la página vacía; ver la fila de §O |
+
+## §Q. Decisiones del 2026-12-10
+
+| Decisión o cota | Por qué |
+|---|---|
+| **`ix_offrev_search_document` se conserva** aunque marque 0 scans (295 MB) | Es el prefiltro GIN de `o.search_document @@ …` en `saved_search_query.py` (texto `q` de una búsqueda guardada). Marca 0 porque ninguna búsqueda guardada lleva hoy texto. Si se borra, la primera que lo lleve recorrerá `offer_revisions` entera |

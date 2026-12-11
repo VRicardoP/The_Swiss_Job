@@ -506,7 +506,7 @@ def test_school_linked_pair_is_left_pending(db):
     assert _merged_into(factory, vc) == vd or _merged_into(factory, vd) == vc
 
 
-def test_readers_and_harvest_after_merge(db):
+def test_readers_and_harvest_after_merge(db, monkeypatch):
     from jobhunt_core import applications
     from jobhunt_core.api.v1 import _vacancy_dtos
 
@@ -541,9 +541,31 @@ def test_readers_and_harvest_after_merge(db):
         "JOIN source_listings sl ON sl.id = i.source_listing_id "
         "WHERE sl.external_id = :e AND v.merged_into IS NULL AND v.archived_at IS NULL"
     )
-    _harvest(factory, legacy, _offer(f"{t}-l"))
+    # Y tampoco fabrica una vacante de paso (#61): el slot de la perdedora
+    # sigue vivo, así que la nueva revisión cae en SU encarnación. Con el
+    # slot tomado por huérfano el resultado final es el MISMO (la carrera la
+    # gana la encarnación existente y su vacante nueva se borra): sólo el
+    # espía de `_settle_race` ve el INSERT + DELETE.
+    creadas = []
+    settle = RawListingSink._settle_race
+
+    async def spy(session, new_rows, winners):
+        creadas.extend(r["vid"] for r in new_rows if r["created"])
+        return await settle(session, new_rows, winners)
+
+    monkeypatch.setattr(RawListingSink, "_settle_race", staticmethod(spy))
+    _harvest(factory, legacy, _offer(f"{t}-l", desc="Neuer Text"))
+    assert creadas == []
     assert _sql(factory, vivas, {"e": f"{t}-l"}, "scalar_one") == 0
     assert _merged_into(factory, vl) == vn
+    assert _vac(factory, f"{t}-l") == vl
+    assert "Neuer Text" in _sql(
+        factory,
+        "SELECT o.content::text FROM vacancies v "
+        "JOIN offer_revisions o ON o.id = v.current_offer_revision_id WHERE v.id=:v",
+        {"v": vl},
+        "scalar_one",
+    )
 
 
 def test_any_scope_running_uses_the_lease(db):
