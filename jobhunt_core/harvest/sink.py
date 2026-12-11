@@ -277,6 +277,10 @@ class RawListingSink:
         # (Basta con quitarlos de inc_by_slot: _resolve_new_incarnations
         # recomputa los huérfanos como slot_by_ext − inc_by_slot y les crea
         # vacante nueva; al no estar en attach_urls tampoco se attachean.)
+        # Una vacante FUSIONADA sigue viva aquí a propósito (#61): la perdedora
+        # conserva su encarnación activa y los lectores resuelven `merged_into`.
+        # Tratarla como huérfana creaba en cada cosecha una vacante que
+        # `_settle_race` borraba acto seguido (INSERT + DELETE inútiles).
         if inc_by_slot:
             vivos = {
                 r.source_listing_id
@@ -288,7 +292,7 @@ class RawListingSink:
                             "JOIN vacancies v ON v.id = i.vacancy_id "
                             "WHERE i.source_listing_id = ANY(:ids) "
                             "  AND i.ended_at IS NULL "
-                            "  AND v.archived_at IS NULL AND v.merged_into IS NULL"
+                            "  AND v.archived_at IS NULL"
                         ),
                         {"ids": list(inc_by_slot.keys())},
                     )
