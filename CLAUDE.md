@@ -346,17 +346,17 @@ solape que lleva más de 7 d sin cerrar.
   cada uno, 23 en grado D», del 2026-10-20) **llevaba fecha y aun así mentía en
   las dos direcciones**:
 
-  | | Decía (2026-10-20) | Era (2026-11-02) | Era (2026-11-04) | Es (2026-12-10) |
-  |---|---|---|---|---|
-  | Grado **F** | no lo mencionaba | **1** — `check_source_ownership.py validate` = **CC 80** | **0** ✅ | **0** |
-  | Grado E | 2 (myscience + schuljobs) | **1** — sólo `native_schuljobs.fetch_new` (32) | **1** | **3** |
-  | Grado D | 23 | **20** | **25** (el reparto de `validate`) | **22** |
+  | | Decía (2026-10-20) | Era (2026-11-02) | Era (2026-11-04) | Era (2026-12-10) | Es (2026-12-15) |
+  |---|---|---|---|---|---|
+  | Grado **F** | no lo mencionaba | **1** — `check_source_ownership.py validate` = **CC 80** | **0** ✅ | **0** | **0** |
+  | Grado E | 2 (myscience + schuljobs) | **1** — sólo `native_schuljobs.fetch_new` (32) | **1** | **3** | **0** ✅ |
+  | Grado D | 23 | **20** | **25** (el reparto de `validate`) | **22** | **22** |
 
-  Reparto al 2026-12-10 (`radon cc -s jobhunt_core backend scripts tools`):
-  **3.957 A · 616 B · 211 C · 22 D · 3 E · 0 F**. Los tres E:
-  `SchulJobsProvider.fetch_new` (36), `dedup_merge.merge_batch` (35, nuevo con
-  la fusión de duplicados) y `MyScienceProvider.fetch_new` (31, que había bajado
-  a D y volvió a subir).
+  Reparto al 2026-12-15 (`radon cc -s jobhunt_core backend scripts tools`):
+  **4.087 A · 633 B · 215 C · 22 D · 0 E · 0 F**. Los tres E del 2026-12-10
+  (`SchulJobsProvider.fetch_new` 36, `dedup_merge.merge_batch` 35 y
+  `MyScienceProvider.fetch_new` 31) se partieron en fases sin cambiar
+  comportamiento: el peor de los trozos es B (10).
 
   **El grado F se cerró el 2026-11-04** (A-33): `validate` se partió en seis
   familias de invariante y pasó de CC 80 a D(28) como peor caso, con salida

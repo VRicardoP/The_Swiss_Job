@@ -348,26 +348,34 @@ async def load_rejected(session) -> set[frozenset]:
     }
 
 
-async def merge_batch(
-    session: AsyncSession,
-    *,
-    after_id: uuid.UUID | None = None,
-    batch_size: int = MERGE_BATCH_SIZE,
-    rejected: set[frozenset] | None = None,
-) -> dict:
-    """Fusiona UN lote de pares elegibles en la transacción de `session`.
+@dataclass
+class _LockedBatch:
+    """Lo leído bajo el lock: pares elegibles, grupos y perfiles de sus raíces."""
 
-    El llamante hace commit. Devuelve el cursor para el lote siguiente
-    (`next_after`) y `complete=True` cuando no quedan pares tras el cursor.
-    """
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-        {"k": _MERGE_LOCK_KEY},
-    )
-    if rejected is None:
-        rejected = await load_rejected(session)
+    rows: list
+    members: dict[uuid.UUID, set]
+    profiles: dict[uuid.UUID, VacancyProfile]
+
+
+@dataclass
+class _MergePlan:
+    """Escrituras acumuladas del lote; se persisten al final en bloque."""
+
+    redirect: dict  # perdedor de ESTE lote → ganador
+    pointer: dict  # vacante → nuevo `merged_into`
+    confirmed: list
+    merge_rows: list
+    transfer_rows: list
+
+    def root(self, v):
+        while v in self.redirect:
+            v = self.redirect[v]
+        return v
+
+
+async def _load_window(session, after_id, batch_size) -> list:
     after = "AND id > CAST(:after AS uuid)" if after_id is not None else ""
-    window = list(
+    return list(
         (
             await session.execute(
                 sa.text(_WINDOW_SQL.format(after=after)),
@@ -375,15 +383,9 @@ async def merge_batch(
             )
         ).scalars()
     )
-    stats = {"merged": 0, "collapsed": 0, "vetoed": 0, "transfers": 0}
-    if not window:
-        return {**stats, "complete": True, "next_after": None}
-    done = {"complete": len(window) < batch_size, "next_after": window[-1]}
-    ids = [str(i) for i in window]
-    pre = (await session.execute(sa.text(_ELIGIBLE_SQL), {"ids": ids})).all()
-    if not pre:
-        return {**stats, **done}
 
+
+async def _lock_batch(session, pre) -> _LockedBatch:
     roots = {r.a for r in pre} | {r.b for r in pre}
     members: dict[uuid.UUID, set] = {v: {v} for v in roots}
     for m in (
@@ -422,86 +424,81 @@ async def merge_batch(
             await session.execute(sa.text(_PROFILE_SQL), {"ids": list(roots)})
         ).all()
     }
+    return _LockedBatch(rows=rows, members=members, profiles=profiles)
 
-    redirect: dict[uuid.UUID, uuid.UUID] = {}  # perdedor de ESTE lote → ganador
 
-    def root(v):
-        while v in redirect:
-            v = redirect[v]
-        return v
-
-    confirmed = []
-    merge_rows, transfer_rows, pointer = [], [], {}
-    for r in rows:
-        a, b = root(r.a), root(r.b)
-        if a not in profiles or b not in profiles:
-            continue  # imposible con el advisory lock; sin perfil no se decide
-        if a == b:
-            confirmed.append({"id": r.id, "log": None})
-            stats["collapsed"] += 1
-            continue
-        pa, pb = profiles[a], profiles[b]
-        group_a, group_b = members[a], members[b]
-        if not exact_rule_holds(pa, pb) or any(
-            frozenset((x, y)) in rejected for x in group_a for y in group_b
-        ):
-            stats["vetoed"] += 1
-            continue
-        winner, loser = choose_winner(pa, pb)
-        log_id = uuid.uuid4()
-        transfers = []
-        for v in sorted(members[loser.id], key=str):
-            before = pointer.get(v, loser.id if v != loser.id else None)
-            pointer[v] = winner.id
-            transfers.append(
-                {
-                    "entity": "vacancies.merged_into",
-                    "row_key": str(v),
-                    "profile_id": None,
-                    "before": {"merged_into": None if before is None else str(before)},
-                    "after": {"merged_into": str(winner.id)},
-                }
-            )
-        transfers += await _transfer_pvs(session, winner.id, loser.id)
-        transfers += await _transfer_applications(session, winner.id, loser.id)
-        members[winner.id] |= members.pop(loser.id)
-        redirect[loser.id] = winner.id
-        merge_rows.append(
+def _pointer_transfers(plan: _MergePlan, group: set, winner, loser) -> list[dict]:
+    """Re-apunta todo el grupo del perdedor al ganador (cadenas planas)."""
+    transfers = []
+    for v in sorted(group, key=str):
+        before = plan.pointer.get(v, loser if v != loser else None)
+        plan.pointer[v] = winner
+        transfers.append(
             {
-                "id": log_id,
-                "w": winner.id,
-                "l": loser.id,
-                "ev": json.dumps(
-                    {
-                        "rule": MERGE_RULE,
-                        "candidate_id": str(r.id),
-                        "text_hash": winner.text_hash,
-                        "similarity": None
-                        if r.similarity is None
-                        else float(r.similarity),
-                    }
-                ),
-                "conf": r.similarity,
-                "actor": MERGE_ACTOR,
+                "entity": "vacancies.merged_into",
+                "row_key": str(v),
+                "profile_id": None,
+                "before": {"merged_into": None if before is None else str(before)},
+                "after": {"merged_into": str(winner)},
             }
         )
-        transfer_rows += [
-            {
-                "mid": log_id,
-                "entity": t["entity"],
-                "key": t["row_key"],
-                "pid": t["profile_id"],
-                "before": json.dumps(
-                    None if t["before"] is None else _jsonable(t["before"])
-                ),
-                "after": json.dumps(_jsonable(t["after"])),
-            }
-            for t in transfers
-        ]
-        confirmed.append({"id": r.id, "log": log_id})
-        stats["merged"] += 1
+    return transfers
 
-    if pointer:
+
+def _merge_log_row(log_id, winner, loser, candidate) -> dict:
+    return {
+        "id": log_id,
+        "w": winner.id,
+        "l": loser.id,
+        "ev": json.dumps(
+            {
+                "rule": MERGE_RULE,
+                "candidate_id": str(candidate.id),
+                "text_hash": winner.text_hash,
+                "similarity": None
+                if candidate.similarity is None
+                else float(candidate.similarity),
+            }
+        ),
+        "conf": candidate.similarity,
+        "actor": MERGE_ACTOR,
+    }
+
+
+def _transfer_row(log_id, t: dict) -> dict:
+    return {
+        "mid": log_id,
+        "entity": t["entity"],
+        "key": t["row_key"],
+        "pid": t["profile_id"],
+        "before": json.dumps(None if t["before"] is None else _jsonable(t["before"])),
+        "after": json.dumps(_jsonable(t["after"])),
+    }
+
+
+def _vetoed(batch: _LockedBatch, a, b, rejected: set[frozenset]) -> bool:
+    group_a, group_b = batch.members[a], batch.members[b]
+    return not exact_rule_holds(batch.profiles[a], batch.profiles[b]) or any(
+        frozenset((x, y)) in rejected for x in group_a for y in group_b
+    )
+
+
+async def _merge_pair(session, r, batch: _LockedBatch, plan: _MergePlan, a, b):
+    """Fusiona el par ya validado y acumula sus escrituras en `plan`."""
+    winner, loser = choose_winner(batch.profiles[a], batch.profiles[b])
+    log_id = uuid.uuid4()
+    transfers = _pointer_transfers(plan, batch.members[loser.id], winner.id, loser.id)
+    transfers += await _transfer_pvs(session, winner.id, loser.id)
+    transfers += await _transfer_applications(session, winner.id, loser.id)
+    batch.members[winner.id] |= batch.members.pop(loser.id)
+    plan.redirect[loser.id] = winner.id
+    plan.merge_rows.append(_merge_log_row(log_id, winner, loser, r))
+    plan.transfer_rows += [_transfer_row(log_id, t) for t in transfers]
+    plan.confirmed.append({"id": r.id, "log": log_id})
+
+
+async def _persist_plan(session, plan: _MergePlan) -> None:
+    if plan.pointer:
         # UNA sentencia: un solo bump de corpus_generation por lote.
         await session.execute(
             sa.text(
@@ -510,19 +507,19 @@ async def merge_batch(
                 "WHERE v.id = p.id"
             ),
             {
-                "ids": [str(k) for k in pointer],
-                "ws": [str(w) for w in pointer.values()],
+                "ids": [str(k) for k in plan.pointer],
+                "ws": [str(w) for w in plan.pointer.values()],
             },
         )
-    if merge_rows:
+    if plan.merge_rows:
         await session.execute(
             sa.text(
                 "INSERT INTO merge_log (id, winner_id, loser_id, evidence, confidence, actor) "
                 "VALUES (:id, :w, :l, CAST(:ev AS jsonb), :conf, :actor)"
             ),
-            merge_rows,
+            plan.merge_rows,
         )
-    if transfer_rows:
+    if plan.transfer_rows:
         await session.execute(
             sa.text(
                 "INSERT INTO merge_transfers "
@@ -530,16 +527,64 @@ async def merge_batch(
                 "VALUES (:mid, :entity, :key, :pid, CAST(:before AS jsonb), "
                 "        CAST(:after AS jsonb))"
             ),
-            transfer_rows,
+            plan.transfer_rows,
         )
-    if confirmed:
+    if plan.confirmed:
         await session.execute(
             sa.text(
                 "UPDATE dedup_candidates SET state = 'confirmed', "
                 "  resolved_by = :rule, resolved_at = statement_timestamp(), "
                 "  merge_log_id = :log WHERE id = :id AND state = 'pending'"
             ),
-            [{**c, "rule": MERGE_RULE} for c in confirmed],
+            [{**c, "rule": MERGE_RULE} for c in plan.confirmed],
         )
-    stats["transfers"] = len(transfer_rows)
+
+
+async def merge_batch(
+    session: AsyncSession,
+    *,
+    after_id: uuid.UUID | None = None,
+    batch_size: int = MERGE_BATCH_SIZE,
+    rejected: set[frozenset] | None = None,
+) -> dict:
+    """Fusiona UN lote de pares elegibles en la transacción de `session`.
+
+    El llamante hace commit. Devuelve el cursor para el lote siguiente
+    (`next_after`) y `complete=True` cuando no quedan pares tras el cursor.
+    """
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": _MERGE_LOCK_KEY},
+    )
+    if rejected is None:
+        rejected = await load_rejected(session)
+    window = await _load_window(session, after_id, batch_size)
+    stats = {"merged": 0, "collapsed": 0, "vetoed": 0, "transfers": 0}
+    if not window:
+        return {**stats, "complete": True, "next_after": None}
+    done = {"complete": len(window) < batch_size, "next_after": window[-1]}
+    ids = [str(i) for i in window]
+    pre = (await session.execute(sa.text(_ELIGIBLE_SQL), {"ids": ids})).all()
+    if not pre:
+        return {**stats, **done}
+
+    batch = await _lock_batch(session, pre)
+    plan = _MergePlan(
+        redirect={}, pointer={}, confirmed=[], merge_rows=[], transfer_rows=[]
+    )
+    for r in batch.rows:
+        a, b = plan.root(r.a), plan.root(r.b)
+        if a not in batch.profiles or b not in batch.profiles:
+            continue  # imposible con el advisory lock; sin perfil no se decide
+        if a == b:
+            plan.confirmed.append({"id": r.id, "log": None})
+            stats["collapsed"] += 1
+        elif _vetoed(batch, a, b, rejected):
+            stats["vetoed"] += 1
+        else:
+            await _merge_pair(session, r, batch, plan, a, b)
+            stats["merged"] += 1
+
+    await _persist_plan(session, plan)
+    stats["transfers"] = len(plan.transfer_rows)
     return {**stats, **done}

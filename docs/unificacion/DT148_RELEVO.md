@@ -76,6 +76,13 @@ propietario.
 
 ## 2. Estado exacto (2026-10-21)
 
+> **Foto histórica.** La tabla es la del 2026-10-21 y NO se mantiene. Lo vigente
+> se lee, no se copia: releases en las etiquetas de `deploy/nas/*.yml` (al
+> 2026-12-15: núcleo `point5-22df36d`, BFF `point5-b0fdcb1`, frontend
+> `point5-d4a48ee`; compruébalo con `docker ps` en el NAS, que es lo que corre),
+> cabeza del núcleo en `/v1/ready` (`core0064` al 2026-12-15) y suites
+> ejecutándolas.
+
 | Qué | Valor |
 |---|---|
 | `main` (remoto) | `6efebe5` (PR #31) |

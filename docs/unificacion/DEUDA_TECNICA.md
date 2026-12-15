@@ -190,6 +190,11 @@
 > `point5-7d117f5`, frontend `point5-d4a48ee`. Abiertas: C, D, E5-E9, F3 y los
 > pasos 3-4 de B5.
 >
+> **2026-12-15:** el repo queda sin grado E (era 3): `dedup_merge.merge_batch`
+> (35 → B 10), `SchulJobsProvider.fetch_new` (36 → B 7) y
+> `MyScienceProvider.fetch_new` (31 → A) se partieron en fases con salida
+> idéntica. Reparto: 4.087 A · 633 B · 215 C · 22 D · 0 E · 0 F.
+>
 > **Lectura del 2026-10-21 (histórica).** DT-148 (abajo) es la auditoría de
 > refactorización con plan de ejecución por ítem. **CERRADAS y DESPLEGADAS:
 > sección A completa, sección B completa (B5 salvo sus pasos 3-4), E1, F1 y

@@ -32,6 +32,7 @@ import asyncio
 import logging
 import random
 import re
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -343,6 +344,134 @@ async def _read(http, url: str, byte_limit: int, params=None):
     raise AssertionError("unreachable")
 
 
+@dataclass
+class _Sweep:
+    """Estado de un barrido; las fases lo comparten."""
+
+    started: float
+    by_identity: dict = field(default_factory=dict)
+    pages: int = 0
+    seen: int = 0
+    invalid: int = 0
+    details: int = 0
+    error: str | None = None
+    exhausted: bool = False
+    # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente.
+    cut_short: str | None = None
+    first_failure: Exception | None = None
+
+    def cut(self, reason: str) -> None:
+        self.cut_short = self.cut_short or reason
+
+    def out_of_time(self) -> bool:
+        if asyncio.get_running_loop().time() - self.started >= SWEEP_BUDGET_S:
+            self.cut("time_budget")
+            return True
+        return False
+
+
+def _page_stubs(html: str, sweep: _Sweep) -> list[dict]:
+    parser = _Records()
+    parser.feed(html)
+    parser.close()
+    sweep.seen += len(parser.records)
+    stubs = [stub for record in parser.records if (stub := _stub(record))]
+    sweep.invalid += len(parser.records) - len(stubs)
+    return stubs
+
+
+async def _sweep_listing(http, sweep: _Sweep, budget: int) -> None:
+    for page in range(1, budget + 1):
+        if sweep.out_of_time():
+            return
+        if sweep.pages:
+            await _pause(PAGE_PAUSE_S)
+        try:
+            html = await _read(
+                http, LISTING_URL, MAX_RESPONSE_BYTES, params={"p": page}
+            )
+        except Exception as exc:
+            sweep.first_failure = sweep.first_failure or exc
+            sweep.error = sweep.error or type(exc).__name__
+            return
+        sweep.pages += 1
+        stubs = _page_stubs(html, sweep)
+        if not stubs:
+            # The scraper ends the sweep on a page that parses to nothing.
+            sweep.exhausted = True
+            return
+        for stub in stubs:
+            sweep.by_identity.setdefault(stub["id"], stub)
+        if page == budget:
+            sweep.exhausted = True
+
+
+def _require_identities(sweep: _Sweep) -> None:
+    if sweep.by_identity:
+        return
+    if sweep.first_failure is not None:
+        raise sweep.first_failure
+    if sweep.seen:
+        raise ProviderResponseError(
+            f"{SOURCE_NAME}: nonempty listing has no usable identities"
+        )
+    raise ProviderResponseError(f"{SOURCE_NAME}: sweep produced no records")
+
+
+async def _fetch_details(http, sweep: _Sweep) -> None:
+    for stub in sweep.by_identity.values():
+        if sweep.details >= MAX_DETAIL_FETCHES:
+            sweep.cut("detail_budget")
+            return
+        # The detail pass is the long half of the sweep: without this the same
+        # budget that bounds the listing loop would not bound the run.
+        if sweep.out_of_time():
+            return
+        await _pause(PAGE_PAUSE_S)
+        sweep.details += 1
+        try:
+            stub.update(_detail(await _read(http, stub["url"], MAX_DETAIL_BYTES)))
+        except Exception as exc:
+            # A dead detail page does not end the run: the listing stub is
+            # already a minimal offer, exactly as the scraper treats it.
+            logger.warning(
+                "%s: detail fetch failed for %r (%s)",
+                SOURCE_NAME,
+                stub["id"],
+                type(exc).__name__,
+            )
+
+
+def _result(sweep: _Sweep) -> FetchResult:
+    listings = tuple(
+        RawListing(external_id="id:" + stub["id"], url=stub["url"], payload=stub)
+        for stub in sweep.by_identity.values()
+    )
+    if sweep.invalid:
+        logger.warning(
+            "%s: %d cards without id, title or link", SOURCE_NAME, sweep.invalid
+        )
+    return FetchResult(
+        listings,
+        {
+            "pages": sweep.pages,
+            "items_seen": sweep.seen,
+            "invalid": sweep.invalid,
+            "identities": len(sweep.by_identity),
+            "details_fetched": sweep.details,
+        },
+        pages_fetched=sweep.pages,
+        # DT-148 E1: un item ilegible NO congela `last_complete_at`. El
+        # recuento viaja en el cursor y `harvest/health.py` alerta por
+        # PROPORCIÓN de ilegibles, no por el primer item malformado.
+        complete=sweep.exhausted and sweep.error is None and sweep.cut_short is None,
+        error=sweep.error,
+        # El barrido lo cortó `first_failure`: si fue un 403/429/503 del
+        # portal, cuenta como bloqueo (DT-148 A2).
+        blocked_with=blocking_status(sweep.first_failure),
+    )
+
+
 class MyScienceProvider(BaseProvider):
     name = SOURCE_NAME
     SEMANTIC_PARAMS = ()
@@ -354,104 +483,8 @@ class MyScienceProvider(BaseProvider):
         if not isinstance(params, dict) or set(params) - {MAX_PAGES_PARAM}:
             raise ProviderConfigError("myscience scope takes no query parameters")
         budget = page_budget(params, MAX_PAGES) or MAX_PAGES
-        by_identity: dict[str, dict] = {}
-        pages = seen = invalid = 0
-        error, exhausted = None, False
-        # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente.
-        cut_short = None
-        first_failure = None
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-
-        for page in range(1, budget + 1):
-            if loop.time() - started >= SWEEP_BUDGET_S:
-                cut_short = cut_short or "time_budget"
-                break
-            if pages:
-                await _pause(PAGE_PAUSE_S)
-            try:
-                html = await _read(
-                    http, LISTING_URL, MAX_RESPONSE_BYTES, params={"p": page}
-                )
-            except Exception as exc:
-                if first_failure is None:
-                    first_failure = exc
-                error = error or type(exc).__name__
-                break
-            pages += 1
-            parser = _Records()
-            parser.feed(html)
-            parser.close()
-            seen += len(parser.records)
-            stubs = [stub for record in parser.records if (stub := _stub(record))]
-            invalid += len(parser.records) - len(stubs)
-            if not stubs:
-                # The scraper ends the sweep on a page that parses to nothing.
-                exhausted = True
-                break
-            for stub in stubs:
-                by_identity.setdefault(stub["id"], stub)
-            if page == budget:
-                exhausted = True
-
-        if not by_identity and first_failure is not None:
-            raise first_failure
-        if seen and not by_identity:
-            raise ProviderResponseError(
-                f"{SOURCE_NAME}: nonempty listing has no usable identities"
-            )
-        if not by_identity:
-            raise ProviderResponseError(f"{SOURCE_NAME}: sweep produced no records")
-
-        details = 0
-        for stub in by_identity.values():
-            if details >= MAX_DETAIL_FETCHES:
-                cut_short = cut_short or "detail_budget"
-                break
-            if loop.time() - started >= SWEEP_BUDGET_S:
-                # The detail pass is the long half of the sweep: without this
-                # the same budget that bounds the listing loop would not bound
-                # the run.
-                cut_short = cut_short or "time_budget"
-                break
-            await _pause(PAGE_PAUSE_S)
-            details += 1
-            try:
-                stub.update(_detail(await _read(http, stub["url"], MAX_DETAIL_BYTES)))
-            except Exception as exc:
-                # A dead detail page does not end the run: the listing stub is
-                # already a minimal offer, exactly as the scraper treats it.
-                logger.warning(
-                    "%s: detail fetch failed for %r (%s)",
-                    SOURCE_NAME,
-                    stub["id"],
-                    type(exc).__name__,
-                )
-
-        listings = tuple(
-            RawListing(external_id="id:" + stub["id"], url=stub["url"], payload=stub)
-            for stub in by_identity.values()
-        )
-        if invalid:
-            logger.warning(
-                "%s: %d cards without id, title or link", SOURCE_NAME, invalid
-            )
-        return FetchResult(
-            listings,
-            {
-                "pages": pages,
-                "items_seen": seen,
-                "invalid": invalid,
-                "identities": len(by_identity),
-                "details_fetched": details,
-            },
-            pages_fetched=pages,
-            # DT-148 E1: un item ilegible NO congela `last_complete_at`. El
-            # recuento viaja en el cursor y `harvest/health.py` alerta por
-            # PROPORCIÓN de ilegibles, no por el primer item malformado.
-            complete=exhausted and error is None and cut_short is None,
-            error=error,
-            # El barrido lo cortó `first_failure`: si fue un 403/429/503 del
-            # portal, cuenta como bloqueo (DT-148 A2).
-            blocked_with=blocking_status(first_failure),
-        )
+        sweep = _Sweep(started=asyncio.get_running_loop().time())
+        await _sweep_listing(http, sweep, budget)
+        _require_identities(sweep)
+        await _fetch_details(http, sweep)
+        return _result(sweep)
