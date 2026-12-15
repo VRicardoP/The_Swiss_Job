@@ -23,13 +23,15 @@ services:
       CORE_JSEARCH_RAPIDAPI_KEY: ${CORE_JSEARCH_RAPIDAPI_KEY}
       CORE_RESULT_BACKEND: ${CORE_RESULT_BACKEND}
       CORE_SAVED_SEARCH_EXECUTION_ENABLED: 'true'
+      CORE_ADMISSION_FILTERS_ENABLED: 'true'
+      CORE_VACANCY_PURGE_MODE: 'on'
       GPG_KEY: ${GPG_KEY}
       LANG: C.UTF-8
       PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-22df36d
+    image: swissjob-core:point5-b132de4
     logging:
       driver: json-file
       options:
@@ -87,13 +89,15 @@ services:
       CORE_JSEARCH_RAPIDAPI_KEY: ${CORE_JSEARCH_RAPIDAPI_KEY}
       CORE_RESULT_BACKEND: ${CORE_RESULT_BACKEND}
       CORE_SAVED_SEARCH_EXECUTION_ENABLED: 'true'
+      CORE_ADMISSION_FILTERS_ENABLED: 'true'
+      CORE_VACANCY_PURGE_MODE: 'on'
       GPG_KEY: ${GPG_KEY}
       LANG: C.UTF-8
       PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-22df36d
+    image: swissjob-core:point5-b132de4
     logging:
       driver: json-file
       options:
@@ -141,13 +145,15 @@ services:
       CORE_GROQ_API_KEY: ${CORE_GROQ_API_KEY}
       CORE_RESULT_BACKEND: ${CORE_RESULT_BACKEND}
       CORE_SAVED_SEARCH_EXECUTION_ENABLED: 'true'
+      CORE_ADMISSION_FILTERS_ENABLED: 'true'
+      CORE_VACANCY_PURGE_MODE: 'on'
       GPG_KEY: ${GPG_KEY}
       LANG: C.UTF-8
       PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-22df36d
+    image: swissjob-core:point5-b132de4
     logging:
       driver: json-file
       options:
@@ -191,13 +197,15 @@ services:
       CORE_ENV: prod
       CORE_RESULT_BACKEND: ${CORE_RESULT_BACKEND}
       CORE_SAVED_SEARCH_EXECUTION_ENABLED: 'true'
+      CORE_ADMISSION_FILTERS_ENABLED: 'true'
+      CORE_VACANCY_PURGE_MODE: 'on'
       GPG_KEY: ${GPG_KEY}
       LANG: C.UTF-8
       PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-22df36d
+    image: swissjob-core:point5-b132de4
     logging:
       driver: json-file
       options:
