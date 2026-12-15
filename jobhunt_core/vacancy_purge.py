@@ -27,8 +27,11 @@ NUNCA se borra:
 FUERA DE ALCANCE A PROPÓSITO: las vacantes ACTIVAS que los tres perfiles han
 descartado (la tercera clase de §6.2). Siguen publicadas en su portal: la
 siguiente cosecha volvería a crearlas como ofertas NUEVAS, sin el descarte, y
-reaparecerían en los tres feeds. yagni: hasta que el propietario decida cómo
-recordarlas (p. ej. una marca en `source_listings` que el sumidero respete).
+reaparecerían en los tres feeds. DESCARTADA del diseño el 2026-12-15: medido
+en producción, de 121.632 activas sólo 7 tenían descarte de ALGÚN perfil, así
+que esta clase no pasa de 7 filas. yagni: recordarlas exigiría una marca en
+`source_listings` que el sumidero respete (migración + cambio en el sink); vía
+de mejora si los descartes compartidos llegan a pesar.
 
 ORDEN de borrado, por las claves foráneas (comprobado contra producción el
 2026-12-10; todas NO ACTION salvo las tres SET NULL de `vacancies` y la de
