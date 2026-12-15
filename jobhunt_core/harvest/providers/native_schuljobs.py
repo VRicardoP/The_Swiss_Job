@@ -27,6 +27,7 @@ import json
 import logging
 import random
 import re
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -350,6 +351,133 @@ async def _read(http, url: str, byte_limit: int, *, ajax: bool = False) -> str:
     raise AssertionError("unreachable")
 
 
+@dataclass
+class _Sweep:
+    """Estado de un barrido; las fases lo comparten y anotan su primer fallo."""
+
+    started: float
+    by_identity: dict = field(default_factory=dict)
+    pages: int = 0
+    invalid: int = 0
+    details: int = 0
+    details_failed: int = 0
+    error: str | None = None
+    blocked_with: int | None = None
+    # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente.
+    cut_short: str | None = None
+
+    def fail(self, code: str) -> None:
+        self.error = self.error or code
+
+    def cut(self, reason: str) -> None:
+        self.cut_short = self.cut_short or reason
+
+    def out_of_time(self) -> bool:
+        if asyncio.get_running_loop().time() - self.started >= SWEEP_BUDGET_S:
+            self.cut("time_budget")
+            return True
+        return False
+
+
+def _scroll_payload(body: str) -> tuple[str, int | None, str | None]:
+    """(fragmento HTML, página siguiente, código de fallo) de una página de scroll.
+
+    Un fragmento vacío o que no es texto es el final del scroll, no un fallo.
+    """
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return "", None, "scroll_not_json"
+    if not isinstance(data, dict):
+        return "", None, "scroll_not_object"
+    fragment = data.get("html")
+    if not isinstance(fragment, str):
+        fragment = ""
+    return fragment, safe_int(data.get("nextpage")), None
+
+
+async def _scroll(http, sweep: _Sweep, searchhash, next_page, budget: int) -> None:
+    """Recorre las páginas de scroll mientras haya hash, página y presupuesto."""
+    while searchhash and next_page and sweep.pages < budget:
+        if sweep.out_of_time():
+            return
+        await _pause(PAGE_PAUSE_S)
+        url = SCROLL_URL.format(searchhash=searchhash, page=next_page)
+        try:
+            body = await _read(http, url, MAX_RESPONSE_BYTES, ajax=True)
+        except Exception as exc:
+            sweep.blocked_with = blocking_status(exc)
+            # A failure mid-scroll is reported: learning only the first
+            # page would leave the scroll pages unfetched forever.
+            logger.warning("%s: scroll page %d failed", SOURCE_NAME, next_page)
+            sweep.fail("scroll_failed")
+            return
+        sweep.pages += 1
+        fragment, next_page, problem = _scroll_payload(body)
+        if problem:
+            sweep.fail(problem)
+            return
+        if not fragment:
+            return
+        page_rows = parse_listing(fragment).rows()
+        fresh, sweep.invalid = _collect(page_rows, sweep.by_identity, sweep.invalid)
+        if len(page_rows) < SCROLL_PAGE_SIZE or not fresh:
+            return
+
+
+async def _fetch_details(http, sweep: _Sweep) -> None:
+    """Completa cada oferta con su ficha; el resguardo del listado ya vale."""
+    for identity, row in sweep.by_identity.items():
+        if sweep.details >= MAX_DETAIL_FETCHES:
+            sweep.cut("detail_budget")
+            return
+        if sweep.out_of_time():
+            return
+        await _pause(PAGE_PAUSE_S)
+        sweep.details += 1
+        try:
+            row.update(parse_detail(await _read(http, row["url"], MAX_DETAIL_BYTES)))
+        except Exception as exc:
+            logger.warning(
+                "%s: detail fetch failed for %r (%s)",
+                SOURCE_NAME,
+                identity,
+                type(exc).__name__,
+            )
+            sweep.details_failed += 1
+            # A-06: un bloqueo en el detalle es un bloqueo de la fuente. Se
+            # para (seguir pidiendo es lo que provoca el bloqueo) y se informa.
+            if status := blocking_status(exc):
+                sweep.blocked_with = status
+                sweep.fail("detail_blocked")
+                return
+
+
+def _result(sweep: _Sweep) -> FetchResult:
+    if sweep.invalid:
+        logger.warning("%s: %d links that are not offers", SOURCE_NAME, sweep.invalid)
+    listings = tuple(
+        RawListing(external_id="id:" + identity, url=row["url"], payload=row)
+        for identity, row in sweep.by_identity.items()
+    )
+    return FetchResult(
+        listings,
+        {
+            "pages": sweep.pages,
+            "offers": len(sweep.by_identity),
+            "details_fetched": sweep.details,
+            "details_failed": sweep.details_failed,
+            "with_json_ld": sum(
+                1 for row in sweep.by_identity.values() if row.get("date_posted")
+            ),
+        },
+        pages_fetched=sweep.pages,
+        complete=sweep.error is None and sweep.cut_short is None,
+        error=sweep.error,
+        blocked_with=sweep.blocked_with if sweep.error else None,
+    )
+
+
 class SchulJobsProvider(BaseProvider):
     name = SOURCE_NAME
     SEMANTIC_PARAMS = ()
@@ -361,110 +489,23 @@ class SchulJobsProvider(BaseProvider):
         if not isinstance(params, dict) or set(params) - {MAX_PAGES_PARAM}:
             raise ProviderConfigError("schuljobs scope takes no query parameters")
         budget = page_budget(params, MAX_PAGES) or MAX_PAGES
-        by_identity: dict[str, dict] = {}
-        pages = invalid = 0
-        error = blocked_with = None
-        # A-04: agotar el presupuesto propio es un barrido PARCIAL, no un fallo de la fuente.
-        cut_short = None
-        loop = asyncio.get_running_loop()
-        started = loop.time()
+        sweep = _Sweep(started=asyncio.get_running_loop().time())
 
         listing = parse_listing(await _read(http, LISTING_URL, MAX_RESPONSE_BYTES))
-        pages += 1
-        rows, invalid = _collect(listing.rows(), by_identity, invalid)
-        if not rows and not by_identity:
+        sweep.pages += 1
+        rows, sweep.invalid = _collect(listing.rows(), sweep.by_identity, 0)
+        if not rows and not sweep.by_identity:
             raise ProviderResponseError(f"{SOURCE_NAME}: the listing carries no offers")
 
-        searchhash = listing.searchhash
-        next_page = safe_int(listing.nextpage)
-        if not searchhash:
+        if not listing.searchhash:
             # Said out loud: without the hash there is no pagination, and the
             # sweep is the first page only.
             logger.warning("%s: no searchhash on the listing page", SOURCE_NAME)
-        while searchhash and next_page and pages < budget:
-            if loop.time() - started >= SWEEP_BUDGET_S:
-                cut_short = cut_short or "time_budget"
-                break
-            await _pause(PAGE_PAUSE_S)
-            url = SCROLL_URL.format(searchhash=searchhash, page=next_page)
-            try:
-                body = await _read(http, url, MAX_RESPONSE_BYTES, ajax=True)
-            except Exception as exc:
-                blocked_with = blocking_status(exc)
-                # A failure mid-scroll is reported: learning only the first
-                # page would leave the scroll pages unfetched forever.
-                logger.warning("%s: scroll page %d failed", SOURCE_NAME, next_page)
-                error = error or "scroll_failed"
-                break
-            pages += 1
-            try:
-                data = json.loads(body)
-            except ValueError:
-                error = error or "scroll_not_json"
-                break
-            if not isinstance(data, dict):
-                error = error or "scroll_not_object"
-                break
-            fragment = data.get("html")
-            if not isinstance(fragment, str) or not fragment:
-                break
-            page_rows = parse_listing(fragment).rows()
-            fresh, invalid = _collect(page_rows, by_identity, invalid)
-            next_page = safe_int(data.get("nextpage"))
-            if len(page_rows) < SCROLL_PAGE_SIZE or not fresh:
-                break
-
-        details = details_failed = 0
-        for identity, row in by_identity.items():
-            if details >= MAX_DETAIL_FETCHES:
-                cut_short = cut_short or "detail_budget"
-                break
-            if loop.time() - started >= SWEEP_BUDGET_S:
-                cut_short = cut_short or "time_budget"
-                break
-            await _pause(PAGE_PAUSE_S)
-            details += 1
-            try:
-                row.update(
-                    parse_detail(await _read(http, row["url"], MAX_DETAIL_BYTES))
-                )
-            except Exception as exc:
-                # The listing stub is already a usable offer.
-                logger.warning(
-                    "%s: detail fetch failed for %r (%s)",
-                    SOURCE_NAME,
-                    identity,
-                    type(exc).__name__,
-                )
-                details_failed += 1
-                # A-06: un bloqueo en el detalle es un bloqueo de la fuente. Se
-                # para (seguir pidiendo es lo que provoca el bloqueo) y se informa.
-                if status := blocking_status(exc):
-                    blocked_with, error = status, error or "detail_blocked"
-                    break
-
-        if invalid:
-            logger.warning("%s: %d links that are not offers", SOURCE_NAME, invalid)
-        listings = tuple(
-            RawListing(external_id="id:" + identity, url=row["url"], payload=row)
-            for identity, row in by_identity.items()
+        await _scroll(
+            http, sweep, listing.searchhash, safe_int(listing.nextpage), budget
         )
-        return FetchResult(
-            listings,
-            {
-                "pages": pages,
-                "offers": len(by_identity),
-                "details_fetched": details,
-                "details_failed": details_failed,
-                "with_json_ld": sum(
-                    1 for row in by_identity.values() if row.get("date_posted")
-                ),
-            },
-            pages_fetched=pages,
-            complete=error is None and cut_short is None,
-            error=error,
-            blocked_with=blocked_with if error else None,
-        )
+        await _fetch_details(http, sweep)
+        return _result(sweep)
 
 
 def _collect(rows, by_identity, invalid):
