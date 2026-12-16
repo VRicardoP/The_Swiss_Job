@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   useDismissals,
+  useTitleTranslations,
   useMatchFacets,
   useMatchResults,
   useSubmitFeedback,
@@ -265,6 +266,25 @@ export default function MatchPage() {
       ),
     [mutarDescartes],
   );
+  // Sólo se traduce cuando el usuario lo pide: las tarjetas visibles que aún
+  // no tienen título en inglés (una página, como mucho 50).
+  const { mutate: mutarTraducciones, isPending: translating } =
+    useTitleTranslations();
+  const untranslated = visibleMatches
+    .filter((match) => !match.job_title_en)
+    .map((match) => match.job_hash);
+  const translateVisible = () =>
+    mutarTraducciones(untranslated, {
+      onSuccess: ({ stopped }) =>
+        setNotice(
+          stopped === "rate_limited"
+            ? { message: "Translation quota used up for now. Try again later." }
+            : stopped
+              ? { message: "Translation is not available right now." }
+              : null,
+        ),
+      onError: (err) => setNotice({ error: err.message }),
+    });
   const handleDismissOne = useCallback((jobHash) => dismiss([jobHash]), [dismiss]);
   const toggleSelect = useCallback(
     (jobHash) => {
@@ -360,7 +380,9 @@ export default function MatchPage() {
           <span className="flex-1">
             {notice.error
               ? `Could not update: ${notice.error}`
-              : notice.action === "dismiss"
+              : notice.message
+                ? notice.message
+                : notice.action === "dismiss"
                 ? `Dismissed ${notice.jobHashes.length} offer${notice.jobHashes.length !== 1 ? "s" : ""}.`
                 : `Restored ${notice.jobHashes.length} offer${notice.jobHashes.length !== 1 ? "s" : ""}.`}
           </span>
@@ -502,6 +524,16 @@ export default function MatchPage() {
                 · {categoryTotal}
               </span>
             </h2>
+            {untranslated.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={translating}
+                onClick={translateVisible}
+              >
+                {translating ? "Translating…" : "Translate titles"}
+              </Button>
+            )}
           </header>
           {facetsEnabled && visibleMatches.length > 0 && (
             <SelectionToolbar

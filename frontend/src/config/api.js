@@ -456,6 +456,14 @@ export const matchApi = {
     });
   },
 
+  // Traducción de títulos A PETICIÓN: lo único que gasta cuota de Groq.
+  translateTitles(jobHashes) {
+    return authRequest("/match/title-translations", {
+      method: "POST",
+      body: JSON.stringify({ job_hashes: jobHashes }),
+    });
+  },
+
   getDismissed() {
     return authRequest("/match/dismissals");
   },

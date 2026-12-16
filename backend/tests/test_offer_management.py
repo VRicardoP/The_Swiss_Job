@@ -112,6 +112,61 @@ async def test_batch_dismiss_sends_one_request_and_maps_refs(seeded, db_session)
     assert str(fake.profile_id) not in core_client._feed_cache, "caché sin invalidar"
 
 
+async def test_title_translation_maps_refs_and_invalidates(seeded, db_session):  # noqa: F811
+    """Traducción a petición: un POST al core con las vacantes, respuesta por
+    job_hash, y caché del feed invalidada (su versión no cubre `title_en`)."""
+    user_id, fake, _ = seeded
+    de, en = str(uuid.uuid4()), str(uuid.uuid4())
+    unknown = "f" * 32
+    posts = []
+    core_client._feed_cache[str(fake.profile_id)] = ("v", [], 0)
+
+    def handler(request):
+        if request.url.path == "/v1/school-jobs":
+            return httpx.Response(200, json={"items": [], "next_cursor": None})
+        if request.url.path == "/v1/listing-references":
+            return httpx.Response(404, json={})
+        assert request.url.path == "/v1/title-translations"
+        posts.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "translations": {de: "Teacher", en: None},
+                "translated": 1,
+                "stopped": None,
+            },
+        )
+
+    writer = CoreFeedback(db_session, client_factory=mock_factory(handler))
+    result = await writer.translate_titles(user_id, [de, en, unknown, de])
+
+    assert posts == [{"vacancy_ids": [de, en]}]
+    assert result == {"translations": {de: "Teacher", en: None}, "stopped": None}
+    assert str(fake.profile_id) not in core_client._feed_cache, "caché sin invalidar"
+
+
+async def test_title_translation_without_new_rows_keeps_the_cache(seeded, db_session):  # noqa: F811
+    """Cuota agotada sin nada nuevo: no hay por qué tirar el recorrido."""
+    user_id, fake, _ = seeded
+    vid = str(uuid.uuid4())
+    core_client._feed_cache[str(fake.profile_id)] = ("v", [], 0)
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "translations": {vid: None},
+                "translated": 0,
+                "stopped": "rate_limited",
+            },
+        )
+
+    writer = CoreFeedback(db_session, client_factory=mock_factory(handler))
+    result = await writer.translate_titles(user_id, [vid])
+    assert result == {"translations": {vid: None}, "stopped": "rate_limited"}
+    assert str(fake.profile_id) in core_client._feed_cache
+
+
 async def test_trash_maps_vacancies_to_job_hashes(seeded, db_session):  # noqa: F811
     user_id, fake, _ = seeded
     vid = str(uuid.uuid4())

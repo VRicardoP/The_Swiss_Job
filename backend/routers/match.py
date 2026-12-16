@@ -19,6 +19,8 @@ from schemas.match import (
     DismissalsRequest,
     DismissalsResponse,
     DismissalsTrashResponse,
+    TitleTranslationsRequest,
+    TitleTranslationsResponse,
     ImplicitFeedbackRequest,
     ImplicitFeedbackResponse,
     MatchFeedbackRequest,
@@ -367,6 +369,23 @@ async def dismiss_many(
     try:
         return await feedback_writer(db).dismissals(
             current_user.id, body.job_hashes, body.action
+        )
+    except MatchingError as exc:
+        raise _matching_http_error(exc) from exc
+
+
+@router.post("/title-translations", response_model=TitleTranslationsResponse)
+async def translate_titles(
+    body: TitleTranslationsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Traduce al inglés los títulos que el usuario pide (botón «Translate»).
+
+    Nada traduce en segundo plano: la cuota de Groq se gasta sólo aquí."""
+    try:
+        return await feedback_writer(db).translate_titles(
+            current_user.id, body.job_hashes
         )
     except MatchingError as exc:
         raise _matching_http_error(exc) from exc

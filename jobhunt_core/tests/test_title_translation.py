@@ -128,24 +128,10 @@ def test_peticion_lleva_modelo_y_esfuerzo_de_razonamiento(monkeypatch):
     assert json.loads(body["messages"][1]["content"]) == {"0": "Lehrer"}
 
 
-def test_sin_clave_no_toca_la_base(monkeypatch):
-    """Control negativo del interruptor: sin clave ni siquiera abre sesión."""
-    monkeypatch.setattr(settings, "CORE_GROQ_API_KEY", "")
-
-    def factory():
-        raise AssertionError("sin clave no debe abrir sesión")
-
-    out = asyncio.run(tt.run_pass(factory))
-    assert out == {"discovered": 0, "detected": 0, "translated": 0, "missed": 0}
-
-
-def test_beat_y_ruta_de_la_tarea():
+def test_ninguna_tarea_traduce_en_segundo_plano():
+    """La cuota se gasta sólo a petición del usuario (2026-12-16)."""
     from jobhunt_core.celery_app import celery_app
 
-    assert celery_app.conf.task_routes["jobhunt.maintenance.translate_titles"] == {
-        "queue": "core.default"
-    }
-    # El beat de la suite corre sin clave: la entrada no existe.
-    assert ("maintenance-translate-titles" in celery_app.conf.beat_schedule) == bool(
-        settings.CORE_GROQ_API_KEY
-    )
+    assert "jobhunt.maintenance.translate_titles" not in celery_app.conf.task_routes
+    assert "maintenance-translate-titles" not in celery_app.conf.beat_schedule
+    assert "jobhunt.maintenance.translate_titles" not in celery_app.tasks

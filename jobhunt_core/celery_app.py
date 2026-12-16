@@ -78,7 +78,6 @@ celery_app.conf.update(
         "jobhunt.maintenance.dedup_revalidate_by_rule": {"queue": "core.default"},
         "jobhunt.maintenance.purge_retention": {"queue": "core.default"},
         "jobhunt.maintenance.purge_vacancies": {"queue": "core.default"},
-        "jobhunt.maintenance.translate_titles": {"queue": "core.default"},
         # La recuperación nativa drena embeddings y ejecuta matching. La
         # misma cola garantiza que sólo el worker de modelo
         # carga el bi-encoder; en core.default bloqueaba durante minutos la
@@ -222,13 +221,8 @@ if settings.CORE_SAVED_SEARCH_EXECUTION_ENABLED:
         "schedule": 300.0,
     }
 
-# D10: sin clave de Groq no hay quien traduzca; la entrada ni existe.
-if settings.CORE_GROQ_API_KEY:
-    celery_app.conf.beat_schedule["maintenance-translate-titles"] = {
-        "task": "jobhunt.maintenance.translate_titles",
-        "schedule": float(settings.CORE_TITLE_TRANSLATION_EVERY_S),
-        "options": {"expires": float(settings.CORE_TITLE_TRANSLATION_EVERY_S)},
-    }
+# D10: la traducción de títulos ya no tiene cita: sólo se traduce cuando el
+# usuario lo pide (POST /v1/title-translations, 2026-12-16).
 
 celery_app.conf.include = [
     "jobhunt_core.tasks.maintenance",

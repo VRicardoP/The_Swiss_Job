@@ -158,6 +158,33 @@ export function useDismissals() {
   });
 }
 
+// Pone en las páginas ya cargadas los títulos recién traducidos, sin volver a
+// pedir el feed. Una traducción idéntica al original no se muestra (mismo
+// criterio que el BFF).
+export function conTraducciones(page, translations) {
+  if (!Array.isArray(page?.data)) return page;
+  let changed = false;
+  const data = page.data.map((match) => {
+    const en = translations[match.job_hash];
+    if (!en || en.trim() === (match.job_title ?? "").trim()) return match;
+    changed = true;
+    return { ...match, job_title_en: en };
+  });
+  return changed ? { ...page, data } : page;
+}
+
+export function useTitleTranslations() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (jobHashes) => matchApi.translateTitles(jobHashes),
+    onSuccess: ({ translations }) => {
+      qc.setQueriesData({ queryKey: ["match-results"] }, (page) =>
+        conTraducciones(page, translations),
+      );
+    },
+  });
+}
+
 export function useDismissed(enabled = true) {
   return useQuery({
     queryKey: ["match-dismissed"],
