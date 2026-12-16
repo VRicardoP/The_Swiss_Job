@@ -695,7 +695,7 @@ Los skills leen los prompts canónicos en `.ai/prompts/` y añaden contexto del 
 
 ```
 jobhunt_core/        # EL MOTOR. Cosecha, matching, dedup, catálogo y entrega
-  harvest/           #   41 productores nativos registrados (9 de ellos la familia
+  harvest/           #   43 productores nativos registrados (11 de ellos la familia
                      #   swiss_schools_*) + runner + sink; kill-switch de
                      #   bloqueos (403/429/503, también los que cortan un barrido
                      #   parcial: DT-148 A2) y `SoftBlocked` para el 200 con desafío

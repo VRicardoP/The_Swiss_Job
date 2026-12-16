@@ -1855,6 +1855,41 @@
       "evidence": "Core is the sole live publisher; scope ids and last completion were verified read-only in production after the 49/49 second cycle."
     },
     {
+      "name": "swiss_schools_sgis",
+      "aliases": [
+        "sgis-blog"
+      ],
+      "current_harvesters": [
+        {
+          "product": "core",
+          "module": "jobhunt_core/harvest/providers/native_sgis.py",
+          "triggers": [
+            "Core native daily dispatcher (24 h cadence), added on 2026-12-16"
+          ]
+        }
+      ],
+      "credentials": [],
+      "transport": "public sitemap of the SGIS blog (Wix) plus each recent ZIS/ISB post page, read from its BlogPosting JSON-LD, over HTTPS",
+      "external_identity": "school id and post slug (`<school_id>:<slug>`) with the post URL",
+      "deduplication": "Core upserts the native source id and canonical URL through the shared offer sink, then projects the persisted vacancy to the school monitor.",
+      "last_success": [],
+      "production_metrics": null,
+      "core_adapter": true,
+      "core_scope_ids": [
+        "9d201da8-d9e2-5b9b-8eaf-b863f8cb73c7"
+      ],
+      "blocker": null,
+      "inventory_verified": false,
+      "state": "core_primary",
+      "target_owner": "core",
+      "active_publishers": [
+        "core"
+      ],
+      "swissjob_module": false,
+      "swissjob_registry": false,
+      "evidence": "Alternative to the parked swiss_schools_zis/isb boards (Cloudflare challenge). Verified live on 2026-12-16 without a database: 2 open ISB vacancies, closed posts skipped."
+    },
+    {
       "name": "swiss_schools_vis",
       "aliases": [
         "verbier-international-school"
@@ -1948,6 +1983,41 @@
       "swissjob_module": false,
       "swissjob_registry": false,
       "evidence": "Core is the sole live publisher; scope ids and last completion were verified read-only in production after the 49/49 second cycle."
+    },
+    {
+      "name": "swiss_schools_zis_schoolspring",
+      "aliases": [
+        "zis-schoolspring"
+      ],
+      "current_harvesters": [
+        {
+          "product": "core",
+          "module": "jobhunt_core/harvest/providers/native_schoolspring.py",
+          "triggers": [
+            "Core native daily dispatcher (24 h cadence), added on 2026-12-16"
+          ]
+        }
+      ],
+      "credentials": [],
+      "transport": "public SchoolSpring job-board API (api.schoolspring.com, no authentication) over HTTPS",
+      "external_identity": "SchoolSpring numeric job id (`zis_zurich:<jobId>`) and the board URL `?jobid=`",
+      "deduplication": "Core upserts the native source id and canonical URL through the shared offer sink, then projects the persisted vacancy to the school monitor.",
+      "last_success": [],
+      "production_metrics": null,
+      "core_adapter": true,
+      "core_scope_ids": [
+        "aaf05474-4f97-53bb-a1ff-6e01e0096326"
+      ],
+      "blocker": null,
+      "inventory_verified": false,
+      "state": "core_primary",
+      "target_owner": "core",
+      "active_publishers": [
+        "core"
+      ],
+      "swissjob_module": false,
+      "swissjob_registry": false,
+      "evidence": "Alternative to the parked swiss_schools_zis board (Cloudflare challenge). Verified live on 2026-12-16 without a database: 1 vacancy with description."
     },
     {
       "name": "swissdevjobs",

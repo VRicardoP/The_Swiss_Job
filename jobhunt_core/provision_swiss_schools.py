@@ -8,15 +8,25 @@ partial watch nobody declared.
 import asyncio
 
 from jobhunt_core.database import SessionLocal
+from jobhunt_core.harvest.providers.native_schoolspring import (
+    SOURCE_NAME as SCHOOLSPRING_SOURCE,
+)
+from jobhunt_core.harvest.providers.native_sgis import SOURCE_NAME as SGIS_SOURCE
 from jobhunt_core.harvest.providers.native_swiss_schools import boards_by_source
 from jobhunt_core.provision_scopes import provision_exact
 
 SCOPE_PARAMS = ({},)
 
 
+def sources() -> tuple[str, ...]:
+    # SGIS and SchoolSpring publish for watched schools (ZIS, ISB): the same
+    # watchlist, reached where the schools' own sites are parked.
+    return (*boards_by_source(), SGIS_SOURCE, SCHOOLSPRING_SOURCE)
+
+
 async def provision(session, enabled: bool | None = None) -> list:
     scopes = []
-    for source in boards_by_source():
+    for source in sources():
         scopes.extend(await provision_exact(session, source, SCOPE_PARAMS, enabled))
     return scopes
 
