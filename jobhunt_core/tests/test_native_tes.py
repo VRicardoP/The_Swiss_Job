@@ -60,6 +60,9 @@ def test_a_swiss_vacancy_keeps_its_identity_url_title_and_date(monkeypatch):
 
     assert requests == [SITEMAP_URL]
     assert result.complete and result.error is None and len(result.listings) == 1
+    # #39: el sitemap es la lista ENTERA de activas; sin este sello las
+    # suizas que desaparecían seguían activas hasta los 120 días.
+    assert result.exhaustive
     listing = result.listings[0]
     # The same identity the old listing payload produced: stored offers match.
     assert listing.external_id == "id:2359179"

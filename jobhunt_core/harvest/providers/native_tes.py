@@ -236,4 +236,10 @@ class TESProvider(BaseProvider):
             },
             pages_fetched=1,
             complete=True,
+            # El sitemap ES la lista entera de vacantes activas de TES, leída
+            # en una petición y reconocida o fallida: una suiza que no viene ya
+            # no está publicada. Sin esto `archive.py` nunca cerraba las
+            # desaparecidas y esperaban a los 120 días (#39: 46 activas fuera
+            # del sitemap el 2026-12-16).
+            exhaustive=True,
         )
