@@ -80,8 +80,8 @@
   retención 06:40. La salud de la cosecha publica SIEMPRE el
   censo del parque, porque `alertas: []` sobre un parque medio invisible se leía
   como cosecha sana. Migraciones propias vía `core-migrate`; la cabeza al
-  2026-12-16 es **`core0065`** (índices de FK para la purga; antes `core0064`, filtros de admisión) y la cadena NO va
-  en orden numérico al final: `core0059 → 0062 → 0061 → 0060 → 0063 → 0064 → 0065`.
+  2026-12-16 es **`core0066`** (índices de FK para la purga; antes `core0064`, filtros de admisión) y la cadena NO va
+  en orden numérico al final: `core0059 → 0062 → 0061 → 0060 → 0063 → 0064 → 0065 → 0066`.
   **En PRODUCCIÓN el worker está partido en tres** (`scripts/split_core_workers.py`):
   `swissjob-core-worker-r5`, `swissjob-core-harvest-worker-r5` y
   `swissjob-core-ops-worker-r5`; en local es uno solo. **La imagen del core es
