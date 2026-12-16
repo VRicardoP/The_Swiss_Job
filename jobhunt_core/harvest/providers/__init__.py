@@ -30,6 +30,8 @@ from jobhunt_core.harvest.providers.native_stelle_admin import StelleAdminProvid
 from jobhunt_core.harvest.providers.native_swiss_schools import (
     providers as swiss_school_providers,
 )
+from jobhunt_core.harvest.providers.native_sgis import SGISProvider
+from jobhunt_core.harvest.providers.native_schoolspring import SchoolSpringProvider
 from jobhunt_core.harvest.providers.native_isp_workday import ISPWorkdayProvider
 from jobhunt_core.harvest.providers.native_schuljobs import SchulJobsProvider
 
@@ -55,6 +57,8 @@ _PROVIDERS: dict[str, BaseProvider] = {
     TESProvider.name: TESProvider(),
     StelleAdminProvider.name: StelleAdminProvider(),
     **{provider.name: provider for provider in swiss_school_providers()},
+    SGISProvider.name: SGISProvider(),
+    SchoolSpringProvider.name: SchoolSpringProvider(),
     ISPWorkdayProvider.name: ISPWorkdayProvider(),
     SchulJobsProvider.name: SchulJobsProvider(),
 }

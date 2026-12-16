@@ -45,6 +45,8 @@ def _altas_exact_match() -> dict:
     from jobhunt_core.harvest.providers import native_tes
     from jobhunt_core.harvest.providers import native_stelle_admin
     from jobhunt_core.harvest.providers import native_swiss_schools
+    from jobhunt_core.harvest.providers import native_sgis
+    from jobhunt_core.harvest.providers import native_schoolspring
     from jobhunt_core.harvest.providers import native_isp_workday
     from jobhunt_core.harvest.providers import native_schuljobs
 
@@ -73,6 +75,8 @@ def _altas_exact_match() -> dict:
             source: native_swiss_schools.register_handlers
             for source in native_swiss_schools.boards_by_source()
         },
+        native_sgis.SOURCE_NAME: native_sgis.register_handlers,
+        native_schoolspring.SOURCE_NAME: native_schoolspring.register_handlers,
         native_isp_workday.SOURCE_NAME: native_isp_workday.register_handlers,
         native_schuljobs.SOURCE_NAME: native_schuljobs.register_handlers,
     }

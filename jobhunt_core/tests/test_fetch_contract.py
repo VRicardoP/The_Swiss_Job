@@ -135,4 +135,4 @@ def test_a_server_error_is_never_a_green_sweep(name, monkeypatch):
 
 def test_the_contract_covers_the_whole_registry():
     """El número sólo sirve para ver en un diff que el registro cambió."""
-    assert len(_PROVIDERS) == 41
+    assert len(_PROVIDERS) == 43

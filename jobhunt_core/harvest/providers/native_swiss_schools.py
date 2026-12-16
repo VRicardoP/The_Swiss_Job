@@ -443,6 +443,10 @@ def _ecolint_page(board: Board, page: int) -> str:
 
 
 BOARDS: tuple[Board, ...] = (
+    # APARCADA el 2026-12-16: zis.ch responde con un desafío de Cloudflare y
+    # aquí no se evade. Su scope está DESHABILITADO en producción (no borrado);
+    # la cubren `swiss_schools_zis_schoolspring` y `swiss_schools_sgis`. Si el desafío
+    # desaparece, basta volver a habilitar el scope.
     Board(
         source="swiss_schools_zis",
         school_id="zis_zurich",
@@ -453,6 +457,8 @@ BOARDS: tuple[Board, ...] = (
         title_marker="employment - zurich international school",
         parse=_zis,
     ),
+    # APARCADA el 2026-12-16 por el mismo motivo (isbasel.ch, Cloudflare); la
+    # cubre `swiss_schools_sgis`. Scope DESHABILITADO, no borrado.
     Board(
         source="swiss_schools_isb",
         school_id="isb_basel",
@@ -670,8 +676,9 @@ def _content(raw: dict) -> dict:
     content = {
         "title": _text(raw.get("title")),
         "company": _text(raw.get("company")) or "Unknown",
-        # The boards publish a title and a link, never a description.
-        "description": None,
+        # The boards publish a title and a link, never a description; SGIS
+        # posts carry one (school, start and closing date).
+        "description": _text(raw.get("description")) or None,
         "location": location,
         "remote": False,
         "tags": [*TAGS, school_id] if school_id else list(TAGS),

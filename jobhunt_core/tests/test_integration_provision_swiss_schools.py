@@ -4,8 +4,8 @@ import asyncio
 
 import sqlalchemy as sa
 
-from jobhunt_core.harvest.providers.native_swiss_schools import boards_by_source
 from jobhunt_core.provision_swiss_schools import provision
+from jobhunt_core.provision_swiss_schools import sources as provision_sources
 from jobhunt_core.tests.test_integration_harvest import db, pytestmark  # noqa: F401
 
 
@@ -16,9 +16,12 @@ def test_provision_every_board_disabled_then_explicitly_enabled(db):  # noqa: F8
         async with factory() as session:
             first = await provision(session)
             await session.commit()
-            sources = list(boards_by_source())
+            sources = list(provision_sources())
             assert len(first) == len(sources)
             assert "swiss_schools_vis" in sources
+            assert {"swiss_schools_sgis", "swiss_schools_zis_schoolspring"} <= set(
+                sources
+            )
             for source in sources:
                 source_id = await session.scalar(
                     sa.text("SELECT id FROM sources WHERE name=:name"),

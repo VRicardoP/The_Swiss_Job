@@ -5,6 +5,13 @@ title and canonical slug. Retain that identity at handover and the REAL URL in
 each raw listing. Three pages is the former request budget, not proof that the
 whole source was consumed: reaching the cap with more/unknown pages is partial.
 Live access returned 403 during preparation; this provider is not activated.
+
+APARCADO el 2026-12-16: `/astroapi/offer/search` responde con un desafío de
+Cloudflare y aquí no se evade. Su scope está DESHABILITADO en producción, no
+borrado. Alternativa medida ese día y NO implementada: la API pública
+`/astroapi/ai/jobs.json` (permitida en robots.txt) se declara «for AI
+agents/assistants answering user job-search queries», que no es una cosecha
+programada; hace falta el permiso de Jobgether antes de usarla.
 """
 
 import asyncio
