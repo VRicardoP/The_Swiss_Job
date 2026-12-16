@@ -237,6 +237,44 @@ class CoreFeedback:
                 (skipped if vid in refused else applied).append(ref)
         return {"applied": applied, "skipped": skipped}
 
+    async def translate_titles(self, user_id, job_hashes):
+        """Traduce al inglés, A PETICIÓN del usuario, los títulos de esas
+        ofertas (2026-12-16): es el único camino que gasta cuota de Groq.
+
+        Vive aquí porque reutiliza la resolución de identidad y la invalidación
+        de la caché del feed, que no incluye `title_en` en su versión: sin
+        invalidar, la próxima carga serviría el título sin traducir.
+        yagni: invalida sólo la caché de QUIEN lo pide; los demás perfiles ven
+        la traducción cuando cambie la versión de su feed (cada cosecha). Vía
+        de mejora: `clear_feed_cache()` global y un aviso a todos los workers.
+        """
+        pid = await self._profile(user_id)
+        vacancies: dict[str, str] = {}
+        for ref in dict.fromkeys(job_hashes):
+            target = await self._target(ref)
+            if target is not None and target[0] == "vacancies":
+                vacancies[str(target[1])] = ref
+        if not vacancies:
+            return {"translations": {}, "stopped": None}
+        response = await self._request(
+            "POST", "/title-translations", json={"vacancy_ids": list(vacancies)}
+        )
+        try:
+            ack = response.json()
+            translations = {
+                vacancies[str(uuid.UUID(vid))]: title_en
+                for vid, title_en in ack["translations"].items()
+                if title_en is None or isinstance(title_en, str)
+            }
+            stopped = ack["stopped"]
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise CoreUnavailableError(
+                "respuesta core inválida para traducción"
+            ) from exc
+        if ack.get("translated"):
+            await self._invalidate(pid)
+        return {"translations": translations, "stopped": stopped}
+
     async def trash(self, user_id):
         """Lo descartado en la ventana en que aún se puede recuperar."""
         pid = await self._profile(user_id)

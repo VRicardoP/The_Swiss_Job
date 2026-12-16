@@ -1,4 +1,4 @@
-"""D10 — `title_en` se rellena una vez por título en el núcleo y viaja en el DTO.
+"""D10 — `title_en` se traduce una vez por título, A PETICIÓN, y viaja en el DTO.
 
 Controles negativos que importan:
 - un título EN/ES NUNCA llega al LLM;
@@ -40,11 +40,9 @@ def tdb(db, monkeypatch):
         tt, "detect_language", lambda t: "en" if "Engineer" in t else "de"
     )
     tt._pause["until"] = 0.0
-    tt._discovered_at_generation["gen"] = None
     _clear(factory)
     yield factory, created
     tt._pause["until"] = 0.0
-    tt._discovered_at_generation["gen"] = None
     _clear(factory)
 
 
@@ -72,12 +70,17 @@ class FakeGroq:
             200, json={"choices": [{"message": {"content": json.dumps(out)}}]}
         )
 
-    def transport(self):
-        return httpx.MockTransport(self.handler)
 
+def _ask(factory, groq, vacancy_ids):
+    async def go():
+        async with factory() as s:
+            return await tt.translate_vacancies(
+                s,
+                [str(v) for v in vacancy_ids],
+                transport=httpx.MockTransport(groq.handler),
+            )
 
-def _pass(factory, groq):
-    return asyncio.run(tt.run_pass(factory, transport_factory=groq.transport))
+    return asyncio.run(go())
 
 
 def _rows(factory, keys):
@@ -86,7 +89,7 @@ def _rows(factory, keys):
             rows = (
                 await s.execute(
                     sa.text(
-                        "SELECT title_key, language, title_en, attempts, priority "
+                        "SELECT title_key, language, title_en, attempts "
                         "FROM title_translations WHERE title_key = ANY(:k)"
                     ),
                     {"k": list(keys)},
@@ -95,20 +98,6 @@ def _rows(factory, keys):
             return {r.title_key: r for r in rows}
 
     return asyncio.run(go())
-
-
-def _drain(factory, groq, keys, passes=30):
-    """Pasadas hasta que las claves del test estén resueltas (la BD de la
-    suite puede traer vacantes de otros tests que compiten por el lote)."""
-    for _ in range(passes):
-        _pass(factory, groq)
-        rows = _rows(factory, keys)
-        if len(rows) == len(keys) and all(
-            r.language is not None and (r.title_en or r.language == "en")
-            for r in rows.values()
-        ):
-            return rows
-    raise AssertionError(f"sin resolver: {_rows(factory, keys)}")
 
 
 def _seed(factory, created):
@@ -122,74 +111,123 @@ def _seed(factory, created):
     return tok, titles, vacs, token
 
 
-def test_rellena_title_en_sin_mandar_ingles_al_llm(tdb):
+def test_traduce_solo_lo_pedido_sin_mandar_ingles_al_llm(tdb):
     factory, created = tdb
-    tok, titles, _vacs, token = _seed(factory, created)
+    tok, titles, vacs, token = _seed(factory, created)
     de1, de2, en = titles
     groq = FakeGroq()
 
-    rows = _drain(factory, groq, titles)
+    out = _ask(factory, groq, [vacs[de1], vacs[en]])
 
-    assert rows[de1].title_en == f"EN {de1}"
-    assert rows[de2].title_en == f"EN {de2}"
-    # Control negativo: el título en inglés NUNCA viajó al LLM.
-    assert en not in groq.sent
+    assert out["stopped"] is None and out["translated"] == 1
+    assert out["translations"] == {str(vacs[de1]): f"EN {de1}", str(vacs[en]): None}
+    # Control negativo: ni el título inglés ni el NO pedido viajaron al LLM.
+    assert groq.sent == [de1]
+    rows = _rows(factory, titles)
     assert rows[en].language == "en" and rows[en].title_en is None
-    # Están en un feed (evaluados): prioridad de feed.
-    assert {r.priority for r in rows.values()} == {1}
+    assert de2 not in rows, "lo no pedido ni se da de alta"
 
     items = api._api(factory, f"/v1/vacancies?q={tok}", token=token).json()["items"]
     served = {i["title"]: i["title_en"] for i in items}
-    assert served == {de1: f"EN {de1}", de2: f"EN {de2}", en: None}
+    assert served == {de1: f"EN {de1}", de2: None, en: None}
 
-    # Segunda pasada: nada nuevo que pedir para estos títulos.
+    # Pedirlo otra vez no gasta cuota: ya está en la tabla.
     groq.sent.clear()
-    _pass(factory, groq)
-    assert not set(groq.sent) & set(titles)
+    again = _ask(factory, groq, [vacs[de1]])
+    assert groq.calls == 1 and again["translations"][str(vacs[de1])] == f"EN {de1}"
+
+
+def test_sin_clave_no_llama_y_lo_dice(tdb, monkeypatch):
+    factory, created = tdb
+    _tok, titles, vacs, _token = _seed(factory, created)
+    monkeypatch.setattr(settings, "CORE_GROQ_API_KEY", "")
+    groq = FakeGroq()
+
+    out = _ask(factory, groq, list(vacs.values()))
+    assert out["stopped"] == "unavailable" and groq.calls == 0
+    assert set(out["translations"].values()) == {None}
 
 
 @pytest.mark.parametrize("mode", ["429", "500", "timeout"])
 def test_un_fallo_del_proveedor_no_envenena(tdb, mode):
     factory, created = tdb
-    _tok, titles, _vacs, _token = _seed(factory, created)
+    _tok, titles, vacs, _token = _seed(factory, created)
     de1, de2, _en = titles
     groq = FakeGroq()
     groq.mode = mode
 
-    _pass(factory, groq)
-    _pass(factory, groq)
+    first = _ask(factory, groq, list(vacs.values()))
+    second = _ask(factory, groq, list(vacs.values()))
+    expected = "rate_limited" if mode == "429" else "unavailable"
+    assert first["stopped"] == second["stopped"] == expected
     rows = _rows(factory, titles)
     assert rows[de1].language == "de", "la detección local sí se hizo"
     # F3: ninguna fila marcada como traducida ni con intentos gastados.
     assert all(r.title_en is None and r.attempts == 0 for r in rows.values())
-    if mode == "429":
-        # La pausa: la segunda pasada no llamó al LLM.
-        assert groq.calls == 1
-    else:
-        # Una llamada por pasada: el fallo para la pasada, no la repite.
-        assert groq.calls == 2
+    # Tras un 429 la segunda petición ni llama: la pausa la ahorra.
+    assert groq.calls == (1 if mode == "429" else 2)
 
     # El proveedor vuelve: lo pendiente se traduce.
     tt._pause["until"] = 0.0
     groq.mode = "ok"
-    rows = _drain(factory, groq, titles)
+    _ask(factory, groq, list(vacs.values()))
+    rows = _rows(factory, titles)
     assert rows[de1].title_en == f"EN {de1}" and rows[de2].title_en == f"EN {de2}"
 
 
 def test_titulo_omitido_suma_intentos_y_se_abandona(tdb):
     factory, created = tdb
-    _tok, titles, _vacs, _token = _seed(factory, created)
+    _tok, titles, vacs, _token = _seed(factory, created)
     de1, de2, _en = titles
     groq = FakeGroq()
     groq.omit = {de2}
 
     for _ in range(tt.MAX_ATTEMPTS + 3):
-        _pass(factory, groq)
+        _ask(factory, groq, list(vacs.values()))
     rows = _rows(factory, titles)
     assert rows[de1].title_en == f"EN {de1}"
     assert rows[de2].title_en is None and rows[de2].attempts == tt.MAX_ATTEMPTS
     # Abandonado: deja de pedirse.
     assert groq.sent.count(de2) == tt.MAX_ATTEMPTS
+
+
+def test_endpoint_traduce_a_peticion(tdb, monkeypatch):
+    factory, created = tdb
+    _tok, titles, vacs, token = _seed(factory, created)
+    de1, _de2, en = titles
+    _put(factory, {de1: f"EN {de1}"})
+    # Sin clave: lo ya traducido se sirve igual, y no se llama a nadie.
+    monkeypatch.setattr(settings, "CORE_GROQ_API_KEY", "")
+    ids = [str(vacs[de1]), str(vacs[en])]
+    r = api._api(
+        factory,
+        "/v1/title-translations",
+        token=token,
+        method="POST",
+        json_body={"vacancy_ids": ids},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["translations"] == {ids[0]: f"EN {de1}", ids[1]: None}
+
+    too_many = [str(uuid.uuid4()) for _ in range(tt.MAX_TITLES_PER_REQUEST + 1)]
+    for body in ({"vacancy_ids": []}, {"vacancy_ids": too_many}):
+        bad = api._api(
+            factory,
+            "/v1/title-translations",
+            token=token,
+            method="POST",
+            json_body=body,
+        )
+        assert bad.status_code == 400  # el /v1 mapea la validación a 400
+    assert (
+        api._api(
+            factory,
+            "/v1/title-translations",
+            method="POST",
+            json_body={"vacancy_ids": ids},
+        ).status_code
+        == 401
+    )
 
 
 def _put(factory, mapping):

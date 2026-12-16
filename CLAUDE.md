@@ -68,11 +68,10 @@
   con cero filas en toda su vida)
 - **Core**: paquete `jobhunt_core/` — API v1 FastAPI (`core-api`, puerto 8003 en
   local) y Celery con **beat embebido** (`-B`). La agenda es `beat_schedule` en
-  `jobhunt_core/celery_app.py` (15 entradas fijas y 2 condicionales, contadas el
-  2026-12-10). Lo que no se ve leyéndola: `saved-searches-run-due` sólo entra con
-  `CORE_SAVED_SEARCH_EXECUTION_ENABLED` (`False` por defecto, `'true'` en
-  producción) y `maintenance-translate-titles` sólo con `CORE_GROQ_API_KEY` (en
-  producción, sólo en `core-ops-worker`). Orden de las citas diarias: fusión de
+  `jobhunt_core/celery_app.py` (15 entradas fijas y 1 condicional; la
+  traducción de títulos salió del beat el 2026-12-16). Lo que no se ve leyéndola:
+  `saved-searches-run-due` sólo entra con `CORE_SAVED_SEARCH_EXECUTION_ENABLED`
+  (`False` por defecto, `'true'` en producción). Orden de las citas diarias: fusión de
   duplicados 00:30 (espera a que acabe la cosecha de las 23:30 y se salta la noche
   si a las 01:20 sigue) → archivado y cierre de desaparecidas 05:35 → purga
   FÍSICA de archivadas 05:50 (`vacancy_purge.py`; `CORE_VACANCY_PURGE_MODE`, por
@@ -390,13 +389,14 @@ solape que lleva más de 7 d sin cerrar.
   van al threadpool; `alembic check` es paso del CI (los modelos declaran ya el
   índice HNSW, el GIN del `search_vector` y `ix_match_results_application_status`,
   que antes solo existían en la base y un `--autogenerate` habría borrado).
-- **Los títulos en inglés los traduce el NÚCLEO, una vez por título** (D10,
-  2026-11-26): tabla `title_translations` (`core0062`), tarea
-  `jobhunt.maintenance.translate_titles` en el worker de operaciones (sólo con
-  `CORE_GROQ_API_KEY`; sin ella ni entra al beat), servida como
-  `VacancyDTO.title_en` en el mismo JOIN del contenido. El BFF y Portfolio sólo
-  la LEEN: el calentador, `translate=true|false` y la caché `translate:title:*`
-  del BFF se retiraron. Detalle y estados en `jobhunt_core/title_translation.py`.
+- **Los títulos en inglés los traduce el NÚCLEO, una vez por título y SÓLO A
+  PETICIÓN** (D10, 2026-11-26; a petición desde el 2026-12-16): tabla
+  `title_translations` (`core0062`), endpoint `POST /v1/title-translations`
+  (máx. 50 vacantes) en `core-api`, que es quien lleva `CORE_GROQ_API_KEY`. No
+  hay tarea de fondo: la cuota de Groq se gasta sólo cuando el usuario pulsa
+  «Translate titles» en `/match` (BFF `POST /match/title-translations`). Lo ya
+  traducido se sirve gratis como `VacancyDTO.title_en` en el mismo JOIN del
+  contenido; Portfolio sólo lo LEE y ya no recibe traducciones nuevas solas. Detalle y estados en `jobhunt_core/title_translation.py`.
 
 ## Restricciones del proyecto
 

@@ -4,6 +4,8 @@
 # Refrescado el 2026-10-20 tras desplegar DT-148 (sección A + F1/F2) en 8ffb8b3:
 # filtros `category`/`since` del catálogo y kill-switch de bloqueos parciales.
 # D10 (2026-11-26, desplegado en 5d316c2): `CORE_GROQ_API_KEY` solo en core-ops-worker.
+# 2026-12-16: la traducción es A PETICIÓN (`POST /v1/title-translations`): la clave
+# pasa a core-api y sale del ops-worker, que ya no traduce nada.
 name: unification-e15-20260914
 services:
   core-api:
@@ -23,6 +25,7 @@ services:
       CORE_JSEARCH_RAPIDAPI_KEY: ${CORE_JSEARCH_RAPIDAPI_KEY}
       CORE_RESULT_BACKEND: ${CORE_RESULT_BACKEND}
       CORE_SAVED_SEARCH_EXECUTION_ENABLED: 'true'
+      CORE_GROQ_API_KEY: ${CORE_GROQ_API_KEY}
       CORE_ADMISSION_FILTERS_ENABLED: 'true'
       CORE_VACANCY_PURGE_MODE: 'on'
       GPG_KEY: ${GPG_KEY}
@@ -142,7 +145,6 @@ services:
       CORE_DELIVERY_HTTP_DESTINATIONS: '{"swissjob-shadow": "http://swissjob-backend:8000/api/v1/integration/events"}'
       CORE_DELIVERY_HTTP_TOKEN: ${CORE_DELIVERY_HTTP_TOKEN}
       CORE_ENV: prod
-      CORE_GROQ_API_KEY: ${CORE_GROQ_API_KEY}
       CORE_RESULT_BACKEND: ${CORE_RESULT_BACKEND}
       CORE_SAVED_SEARCH_EXECUTION_ENABLED: 'true'
       CORE_ADMISSION_FILTERS_ENABLED: 'true'

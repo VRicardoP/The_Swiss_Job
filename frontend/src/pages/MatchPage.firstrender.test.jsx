@@ -36,6 +36,7 @@ vi.mock("../hooks/useMatch", () => ({
   useClearFeedback: () => ({ mutate: () => {} }),
   useSubmitImplicit: () => ({ mutate: () => {} }),
   useDismissals: () => ({ mutate: () => {}, isPending: false }),
+  useTitleTranslations: () => ({ mutate: () => {}, isPending: false }),
   useDismissed: () => ({ data: undefined, isLoading: true }),
 }));
 

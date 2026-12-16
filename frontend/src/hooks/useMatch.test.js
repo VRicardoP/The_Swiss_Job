@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   conFeedbackAplicado,
+  conTraducciones,
   sinDescartadas,
   sinDescartadasDeBusqueda,
 } from "./useMatch";
@@ -78,5 +79,27 @@ describe("sinDescartadasDeBusqueda (#102)", () => {
     const original = paginas();
     expect(sinDescartadasDeBusqueda(original, ["zz"])).toBe(original);
     expect(sinDescartadasDeBusqueda(undefined, ["a"])).toBeUndefined();
+  });
+});
+
+describe("conTraducciones", () => {
+  const page = {
+    total: 3,
+    data: [
+      { job_hash: "a", job_title: "Lehrer", job_title_en: null },
+      { job_hash: "b", job_title: "Engineer", job_title_en: null },
+      { job_hash: "c", job_title: "Koch", job_title_en: null },
+    ],
+  };
+
+  it("pone el título traducido y deja el resto", () => {
+    const out = conTraducciones(page, { a: "Teacher", b: null });
+    expect(out.data.map((m) => m.job_title_en)).toEqual(["Teacher", null, null]);
+    expect(out.total).toBe(3);
+  });
+
+  it("no muestra una traducción idéntica y conserva la identidad", () => {
+    expect(conTraducciones(page, { b: "Engineer" })).toBe(page);
+    expect(conTraducciones(undefined, { a: "Teacher" })).toBeUndefined();
   });
 });

@@ -1,4 +1,12 @@
-"""Título de oferta en inglés, traducido UNA vez por título en el núcleo (D10).
+"""Título de oferta en inglés, traducido UNA vez por título en el núcleo (D10),
+y SÓLO cuando un usuario lo pide (2026-12-16).
+
+Hasta el 2026-12-16 una tarea periódica traducía todo el corpus activo. El
+propietario decidió que la cuota de Groq —100 peticiones/día por modelo en el
+plan gratuito, y compartida con otras aplicaciones— se gaste sólo cuando el
+usuario pulsa «traducir»: `translate_vacancies` traduce los títulos de las
+vacantes que la interfaz le pasa (`POST /v1/title-translations`). Lo ya
+traducido se queda en la tabla y se sigue sirviendo gratis.
 
 Antes lo traducían por su cuenta el BFF (calentador + caché Redis 30 d) y
 Portfolio (`job_enrichments`), con la MISMA clave de Groq y sobre el mismo
@@ -34,7 +42,6 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
 
 import httpx
 import sqlalchemy as sa
@@ -56,14 +63,9 @@ GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 HTTP_TOO_MANY_REQUESTS = 429
 # Una llamada = un lote. 25 títulos caben en 2.048 tokens de salida con margen.
 BATCH_SIZE = 25
-# Cotas de una pasada. El worker de operaciones tiene concurrencia 1 y
-# comparte proceso con el outbox: una pasada no puede ocuparlo minutos.
-# yagni: techo ~9.600 títulos/día a la cadencia por defecto (15 min); si el
-# corpus crece más rápido, subir MAX_BATCHES_PER_PASS o bajar la cadencia.
-MAX_BATCHES_PER_PASS = 4
-# langdetect cuesta ~100 ms por título en el NAS (medido por el BFF): 200 son
-# ~20 s de CPU por pasada como mucho.
-DETECT_PER_PASS = 200
+# Una petición del usuario traduce como mucho esto: dos llamadas a Groq. Es
+# una página de la interfaz, y acota el tiempo de respuesta y la cuota.
+MAX_TITLES_PER_REQUEST = 2 * BATCH_SIZE
 REQUEST_TIMEOUT_S = 25.0
 MAX_TOKENS = 2048
 # Un título que el LLM omite tres veces en respuestas válidas se abandona: se
@@ -74,12 +76,10 @@ MAX_ATTEMPTS = 3
 # recibe otro 429 (F1, Portfolio).
 RATE_LIMIT_PAUSE_S = 15 * 60
 
-# Estado de PROCESO, a propósito: la tarea corre en el worker de operaciones
-# (concurrencia 1). yagni: si el proceso hijo se recicla se pierde la pausa
-# y la marca de descubrimiento; el coste es UNA llamada que recibe otro 429 o
-# UN descubrimiento de más. Si llegara a importar, persistirlo en Redis.
+# Estado de PROCESO, a propósito. yagni: cada proceso de la API tiene su
+# pausa; el coste de no compartirla es UNA llamada que recibe otro 429. Si
+# llegara a importar, persistirla en Redis.
 _pause = {"until": 0.0}
-_discovered_at_generation: dict[str, int | None] = {"gen": None}
 
 TRANSLATION_SYSTEM_PROMPT = """\
 You are a professional translator specializing in Swiss job market titles.
@@ -264,73 +264,46 @@ async def _call_llm(client: httpx.AsyncClient, titles: list[str]) -> str:
         raise ProviderUnavailable("cuerpo ilegible") from exc
 
 
-# --- SQL ---------------------------------------------------------------------
+# --- Traducción a petición ---------------------------------------------------
 
-_ACTIVE_TITLES = (
-    "FROM vacancies v JOIN offer_revisions o ON o.id = v.current_offer_revision_id "
-    "WHERE v.archived_at IS NULL AND v.merged_into IS NULL "
-    f"AND {TITLE_KEY_SQL} <> ''"
+_TITLES_OF_SQL = (
+    f"SELECT v.id, {TITLE_KEY_SQL} AS title_key FROM vacancies v "
+    "JOIN offer_revisions o ON o.id = v.current_offer_revision_id "
+    "WHERE v.id = ANY(:ids)"
 )
-
-# Los títulos de los feeds primero (prioridad 1): es lo que alguien mira.
-DISCOVER_FEED_SQL = (
-    "INSERT INTO title_translations (title_key, priority) "
-    f"SELECT DISTINCT {TITLE_KEY_SQL}, 1 {_ACTIVE_TITLES} "
-    "AND EXISTS (SELECT 1 FROM profile_vacancy_state s "
-    "            WHERE s.vacancy_id = v.id AND s.current_eval_id IS NOT NULL) "
-    "ON CONFLICT (title_key) DO UPDATE SET priority = 1 "
-    "WHERE title_translations.priority = 0"
-)
-DISCOVER_ALL_SQL = (
-    "INSERT INTO title_translations (title_key) "
-    f"SELECT DISTINCT {TITLE_KEY_SQL} {_ACTIVE_TITLES} "
-    "ON CONFLICT (title_key) DO NOTHING"
-)
-UNDETECTED_SQL = (
-    "SELECT title_key FROM title_translations WHERE language IS NULL "
-    "ORDER BY priority DESC, created_at, title_key LIMIT :lim"
-)
-PENDING_SQL = (
-    "SELECT title_key FROM title_translations "
-    "WHERE language IS NOT NULL AND language NOT IN ('en', 'es') "
-    "AND title_en IS NULL AND attempts < :max_attempts "
-    "ORDER BY priority DESC, attempted_at NULLS FIRST, created_at, title_key "
-    "LIMIT :lim"
+_PENDING_OF_SQL = (
+    "SELECT title_key FROM title_translations WHERE title_key = ANY(:keys) "
+    "AND language IS NOT NULL AND language NOT IN ('en', 'es') "
+    "AND title_en IS NULL AND attempts < :max_attempts ORDER BY title_key"
 )
 
 
-async def _discover(session) -> int:
-    """Da de alta los títulos activos que aún no tienen fila.
-
-    Recorre el corpus activo (un escaneo de ~95.000 vacantes), así que sólo
-    se ejecuta cuando la generación del corpus cambió desde el último
-    descubrimiento: toda alta, baja o cambio de canónica de una vacante la sube
-    (core0022)."""
-    gen = await session.scalar(
-        sa.text("SELECT generation FROM corpus_generation WHERE id = 1")
-    )
-    if gen is not None and gen == _discovered_at_generation["gen"]:
-        return 0
-    feed = (await session.execute(sa.text(DISCOVER_FEED_SQL))).rowcount or 0
-    rest = (await session.execute(sa.text(DISCOVER_ALL_SQL))).rowcount or 0
-    await session.commit()
-    _discovered_at_generation["gen"] = gen
-    return feed + rest
-
-
-async def _detect(session) -> int:
-    keys = (
-        await session.scalars(sa.text(UNDETECTED_SQL), {"lim": DETECT_PER_PASS})
-    ).all()
-    if not keys:
-        return 0
-    rows = [{"k": k, "lang": detect_language(k)} for k in keys]
+async def _ensure_detected(session, keys: list[str]) -> None:
+    """Alta y detección LOCAL de idioma de los títulos pedidos (sin cuota)."""
     await session.execute(
-        sa.text("UPDATE title_translations SET language = :lang WHERE title_key = :k"),
-        rows,
+        sa.text(
+            "INSERT INTO title_translations (title_key) SELECT unnest(CAST(:keys AS text[])) "
+            "ON CONFLICT (title_key) DO NOTHING"
+        ),
+        {"keys": keys},
     )
+    undetected = (
+        await session.scalars(
+            sa.text(
+                "SELECT title_key FROM title_translations "
+                "WHERE title_key = ANY(:keys) AND language IS NULL"
+            ),
+            {"keys": keys},
+        )
+    ).all()
+    if undetected:
+        await session.execute(
+            sa.text(
+                "UPDATE title_translations SET language = :lang WHERE title_key = :k"
+            ),
+            [{"k": k, "lang": detect_language(k)} for k in undetected],
+        )
     await session.commit()
-    return len(rows)
 
 
 async def _store(session, translated: dict[str, str], missed: list[str]) -> None:
@@ -354,52 +327,63 @@ async def _store(session, translated: dict[str, str], missed: list[str]) -> None
     await session.commit()
 
 
-async def _translate(session, client: httpx.AsyncClient) -> tuple[int, int]:
-    """Traduce hasta MAX_BATCHES_PER_PASS lotes. Devuelve (traducidos, omitidos)."""
-    done = missed_total = 0
-    for _ in range(MAX_BATCHES_PER_PASS):
+async def _translate(session, client, pending: list[str]) -> tuple[int, str | None]:
+    """Traduce `pending` por lotes. Devuelve (traducidos, motivo de parada)."""
+    done = 0
+    for start in range(0, len(pending), BATCH_SIZE):
         if time.monotonic() < _pause["until"]:
-            break
-        batch = (
-            await session.scalars(
-                sa.text(PENDING_SQL),
-                {"lim": BATCH_SIZE, "max_attempts": MAX_ATTEMPTS},
-            )
-        ).all()
-        if not batch:
-            break
+            return done, "rate_limited"
+        batch = pending[start : start + BATCH_SIZE]
         try:
             raw = await _call_llm(client, batch)
         except ProviderUnavailable as exc:
-            # F3: un fallo del proveedor NO toca ninguna fila. Lo pendiente
-            # sigue pendiente y vuelve en la pasada siguiente.
-            logger.warning("title_translation: pasada detenida (%s)", exc)
-            break
+            # F3: un fallo del proveedor NO toca ninguna fila.
+            logger.warning("title_translation: petición detenida (%s)", exc)
+            return done, "rate_limited" if str(exc) == "429" else "unavailable"
         translated = parse_response(raw, batch)
-        missed = [t for t in batch if t not in translated]
-        await _store(session, translated, missed)
+        await _store(session, translated, [t for t in batch if t not in translated])
         done += len(translated)
-        missed_total += len(missed)
-    return done, missed_total
+    return done, None
 
 
-async def run_pass(
-    session_factory,
-    transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
-) -> dict[str, int]:
-    """Una pasada: descubrir (si cambió el corpus), detectar y traducir.
+async def translate_vacancies(
+    session, vacancy_ids: list, transport: httpx.AsyncBaseTransport | None = None
+) -> dict:
+    """Traduce los títulos de esas vacantes y devuelve su `title_en`.
 
-    Sin `CORE_GROQ_API_KEY` no hace NADA, ni siquiera descubrir: sin quien
-    traduzca, la tabla sólo crecería."""
-    result = {"discovered": 0, "detected": 0, "translated": 0, "missed": 0}
-    if not settings.CORE_GROQ_API_KEY:
-        return result
-    async with session_factory() as session:
-        result["discovered"] = await _discover(session)
-        result["detected"] = await _detect(session)
-        transport = transport_factory() if transport_factory else None
-        async with httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_S, transport=transport
-        ) as client:
-            result["translated"], result["missed"] = await _translate(session, client)
-    return result
+    `stopped` es None si se hizo todo lo pedido, `rate_limited` si la cuota de
+    Groq está agotada (vale lo ya guardado) o `unavailable` si falló el
+    proveedor o falta la clave. Las vacantes que no existen no aparecen."""
+    rows = (await session.execute(sa.text(_TITLES_OF_SQL), {"ids": vacancy_ids})).all()
+    keys = sorted({r.title_key for r in rows if r.title_key})
+    stopped, translated = None, 0
+    if keys:
+        await _ensure_detected(session, keys)
+        pending = (
+            await session.scalars(
+                sa.text(_PENDING_OF_SQL), {"keys": keys, "max_attempts": MAX_ATTEMPTS}
+            )
+        ).all()
+        if pending and not settings.CORE_GROQ_API_KEY:
+            stopped = "unavailable"
+        elif pending:
+            async with httpx.AsyncClient(
+                timeout=REQUEST_TIMEOUT_S, transport=transport
+            ) as client:
+                translated, stopped = await _translate(session, client, list(pending))
+    found = dict(
+        (
+            await session.execute(
+                sa.text(
+                    "SELECT title_key, title_en FROM title_translations "
+                    "WHERE title_key = ANY(:keys)"
+                ),
+                {"keys": keys},
+            )
+        ).all()
+    )
+    return {
+        "translations": {str(r.id): found.get(r.title_key) for r in rows},
+        "translated": translated,
+        "stopped": stopped,
+    }

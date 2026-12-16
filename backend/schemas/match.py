@@ -158,6 +158,18 @@ class DismissalsResponse(BaseModel):
     skipped: list[str]
 
 
+class TitleTranslationsRequest(BaseModel):
+    # El core acepta 50 por petición (`MAX_TITLES_PER_REQUEST`): una página.
+    job_hashes: list[str] = Field(min_length=1, max_length=50)
+
+
+class TitleTranslationsResponse(BaseModel):
+    # job_hash -> título en inglés; null si no necesita o no se pudo traducir.
+    translations: dict[str, str | None]
+    # null = hecho; "rate_limited" = cuota de Groq agotada; "unavailable".
+    stopped: Literal["rate_limited", "unavailable"] | None = None
+
+
 class DismissedItem(BaseModel):
     job_hash: str
     title: str
