@@ -27,13 +27,18 @@ _WATCHLIST_SOURCES = (
     "swiss_schools_ecolint",
     "swiss_schools_hautlac",
     "swiss_schools_inspired",
-    "swiss_schools_isb",
     "swiss_schools_iscs",
     "swiss_schools_isp",
     "swiss_schools_nae",
+    "swiss_schools_sgis",
     "swiss_schools_vis",
-    "swiss_schools_zis",
+    "swiss_schools_zis_schoolspring",
 )
+# APARCADAS el 2026-12-16: sus webs responden con un desafío de Cloudflare y
+# el núcleo las tiene deshabilitadas, no borradas. Vigilarlas sólo repetiría
+# «disabled» cada día; las cubren `swiss_schools_sgis` y
+# `swiss_schools_zis_schoolspring`. Si se reactivan, vuelven a la lista de arriba.
+_PARKED_SOURCES = ("swiss_schools_isb", "swiss_schools_zis")
 
 
 def _get_watchlist_sources() -> tuple[str, ...]:

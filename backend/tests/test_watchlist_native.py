@@ -109,13 +109,15 @@ def test_las_fuentes_vigiladas_son_LAS_del_nucleo():
     import re
     from pathlib import Path
 
-    from tasks.watchlist_tasks import _WATCHLIST_SOURCES
+    from tasks.watchlist_tasks import _PARKED_SOURCES, _WATCHLIST_SOURCES
 
     # Se barre el DIRECTORIO entero y no un fichero: la familia está repartida
     # en dos módulos —`native_swiss_schools.py` y `native_isp_workday.py`, que
     # es donde vive `swiss_schools_isp`—, y la primera versión de este test
     # miraba sólo el primero y daba `isp` por sobrante. Barrer el directorio
-    # cubre además un décimo colegio que llegue en un módulo nuevo.
+    # cubre además un décimo colegio que llegue en un módulo nuevo. El guion
+    # bajo entra en la clase: `swiss_schools_zis_schoolspring` se leía como
+    # `swiss_schools_zis` y su falta pasaba inadvertida.
     providers = (
         Path(__file__).resolve().parents[2] / "jobhunt_core" / "harvest" / "providers"
     )
@@ -125,12 +127,17 @@ def test_las_fuentes_vigiladas_son_LAS_del_nucleo():
     del_nucleo = set()
     for fichero in providers.glob("*.py"):
         del_nucleo |= set(
-            re.findall(r"swiss_schools_[a-z]+", fichero.read_text(encoding="utf-8"))
+            re.findall(
+                r"swiss_schools_[a-z_]+[a-z]", fichero.read_text(encoding="utf-8")
+            )
         )
     assert del_nucleo, "no se encontró ninguna fuente en los providers del núcleo"
 
-    faltan = del_nucleo - set(_WATCHLIST_SOURCES)
-    sobran = set(_WATCHLIST_SOURCES) - del_nucleo
+    # Una fuente aparcada sigue en el núcleo (deshabilitada): cuenta como
+    # conocida, pero no se vigila.
+    conocidas = set(_WATCHLIST_SOURCES) | set(_PARKED_SOURCES)
+    faltan = del_nucleo - conocidas
+    sobran = conocidas - del_nucleo
     assert not faltan, (
         f"el BFF no vigila fuentes que el núcleo cosecha: {sorted(faltan)}"
     )
