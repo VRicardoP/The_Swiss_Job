@@ -14,7 +14,7 @@ from jobhunt_core.tests.test_integration_harvest import (  # noqa: F401
     db,
     pytestmark,
 )
-from jobhunt_core.tests.test_native_jobscout24 import card, detail, page
+from jobhunt_core.tests.test_native_jobscout24 import card, detail, page, uid
 
 
 def test_jobscout24_double_cycle_preserves_recent_and_dimensions(db, monkeypatch):  # noqa: F811
@@ -23,14 +23,14 @@ def test_jobscout24_double_cycle_preserves_recent_and_dimensions(db, monkeypatch
     monkeypatch.setattr(module, "REQUEST_PAUSE_S", 0)
     factory, made = db
     (scope_id,) = _seed_scopes(factory, made, 1)
-    listing = page(card(1, date="5 d") + card(2, date="1 d"))
+    listing = page(card(1, date="2026-12-05"), card(2, date="2026-12-09"))
     requests = []
 
     def transport(request):
         requests.append(str(request.url))
-        if request.url.path.startswith("/en/jobs/"):
-            first = request.url.path.split("/")[3] == module.KEYWORDS[0]
-            number = int(request.url.params.get("p", 1))
+        if request.url.path == "/en/jobs/":
+            first = request.url.params["term"] == module.KEYWORDS[0]
+            number = int(request.url.params.get("page", 1))
             body = listing if first and number == 1 else page()
             return httpx.Response(200, text=body)
         return httpx.Response(200, text=detail())
@@ -97,8 +97,8 @@ def test_jobscout24_double_cycle_preserves_recent_and_dimensions(db, monkeypatch
             )
 
         assert state["descriptions"] == {
-            "job-1": "Build APIs and ship.",
-            "job-2": "Build APIs and ship.",
+            uid(1): "Build APIs and ship.",
+            uid(2): "Build APIs and ship.",
         }
         assert len(stored) == 2
         assert stored[0].content["location"] == "Zürich"
@@ -106,8 +106,8 @@ def test_jobscout24_double_cycle_preserves_recent_and_dimensions(db, monkeypatch
         assert aggregate["total"] == 2
         # The newest card first, exactly as the producer's served order.
         assert [item["external_id"] for item in aggregate["items"]] == [
-            "job-2",
-            "job-1",
+            uid(2),
+            uid(1),
         ]
         assert aggregate["items"][0]["description"] == "Build APIs and ship."
         assert aggregate["items"][0]["published_at"] == stored[1].raw["date"]

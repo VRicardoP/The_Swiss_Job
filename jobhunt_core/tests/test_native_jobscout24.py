@@ -1,4 +1,4 @@
-"""JobScout24 keeps its keyword sweep, its selectors and its bounded details."""
+"""JobScout24 keeps its keyword sweep and bounded details over the JSON-LD results."""
 
 import asyncio
 import json
@@ -6,34 +6,64 @@ import json
 import httpx
 import pytest
 
-BADGES = ("Top Listing", "100%", "Large companies")
+
+def uid(i):
+    return f"00000000-0000-4000-8000-{i:012d}"
 
 
 def card(
-    i=1, *, badges=BADGES, date="2 d", detail=True, title=None, location="Z&#252;rich"
+    i=1,
+    *,
+    workload="100%",
+    home_office=None,
+    categories=("Large companies",),
+    date="2026-12-10",
+    detail=True,
+    title=None,
+    location="Zürich",
+    abstract="",
 ):
-    path = f'data-job-detail-url="/en/job/uuid-{i}/"' if detail else ""
-    tags = "".join(
-        f'<li><span class="tag tag-readonly">\n\t{badge}\n</span></li>'
-        for badge in badges
+    """One `ListItem` of the JSON-LD `SearchResultsPage`, as the portal sends it."""
+    url = f"https://www.jobscout24.ch/en/job/{uid(i)}/" if detail else ""
+    props = [{"@type": "PropertyValue", "name": "workload", "value": workload}]
+    if location is not None:
+        props.append({"@type": "PropertyValue", "name": "location", "value": location})
+    if home_office:
+        props.append(
+            {"@type": "PropertyValue", "name": "homeOffice", "value": home_office}
+        )
+    about = [{"@type": "Organization", "name": "ACME"}] + [
+        {"@type": "DefinedTerm", "name": name} for name in categories
+    ]
+    return {
+        "@type": "ListItem",
+        "position": i,
+        "url": url,
+        "item": {
+            "@type": "WebPage",
+            "url": url,
+            "name": "Python Developer" if title is None else title,
+            "datePublished": date,
+            "abstract": abstract,
+            "about": about,
+            "additionalProperty": props,
+        },
+    }
+
+
+def page(*cards):
+    payload = {
+        "@type": "SearchResultsPage",
+        "mainEntity": {
+            "@type": "ItemList",
+            "numberOfItems": len(cards),
+            "itemListElement": list(cards),
+        },
+    }
+    return (
+        '<html><head><script type="application/ld+json">'
+        f"{json.dumps(payload)}</script></head><body></body></html>"
     )
-    return f"""
-    <li class="job-list-item " data-job-id="job-{i}" {path}>
-      <div class="upper-line">
-        <a href="/en/job/uuid-{i}/" class="job-link-detail job-title"
-           title="x">{"Python Developer" if title is None else title}</a>
-      </div>
-      <p class="job-attributes"><span>ACME</span>, <span>{location}</span></p>
-      <div class="lower-line">
-        <div class="job-tags"><ul>{tags}</ul></div>
-        <p class="job-date">\n\t{date}\n</p>
-      </div>
-    </li>
-    """
-
-
-def page(cards_html=""):
-    return f'<html><body><ul class="job-list">{cards_html}</ul></body></html>'
 
 
 def detail(description="<p>Build <strong>APIs</strong> and ship.</p>"):
@@ -52,9 +82,9 @@ def fetch(pages, *, cursor=None, params=None, monkeypatch=None, details=detail()
     async def run():
         def transport(request):
             requests.append(str(request.url))
-            if request.url.path.startswith("/en/jobs/"):
-                keyword = request.url.path.split("/")[3]
-                number = int(request.url.params.get("p", 1))
+            if request.url.path == "/en/jobs/":
+                keyword = request.url.params["term"]
+                number = int(request.url.params.get("page", 1))
                 body = pages.get((keyword, number), pages.get("default", page()))
                 return httpx.Response(200, text=body)
             return httpx.Response(200, text=details)
@@ -70,30 +100,28 @@ def fetch(pages, *, cursor=None, params=None, monkeypatch=None, details=detail()
     return asyncio.run(run())
 
 
-def test_public_fields_selectors_and_detail_are_preserved(monkeypatch):
+def test_public_fields_and_detail_fallback_are_preserved(monkeypatch):
     from jobhunt_core.harvest.normalize import normalize_offer
 
     result, requests = fetch({"default": page(card())}, monkeypatch=monkeypatch)
 
     assert result.complete and result.error is None and len(result.listings) == 1
-    # Five keywords x two pages, then one bounded detail page.
+    # Five keywords x two pages, then one detail page: the card has no abstract.
     assert len(requests) == 11
-    assert requests[0] == (
-        "https://www.jobscout24.ch/en/jobs/informatik/?p=1&SortIndex=1"
-    )
+    assert requests[0] == "https://www.jobscout24.ch/en/jobs/?term=informatik&page=1"
     listing = result.listings[0]
-    assert listing.external_id == "job-1"
-    assert listing.url == "https://www.jobscout24.ch/en/job/uuid-1/"
-    assert listing.payload["date"] == result.listings[0].payload["date"]
+    assert listing.external_id == uid(1)
+    assert listing.url == f"https://www.jobscout24.ch/en/job/{uid(1)}/"
+    assert listing.payload["date"] == "2026-12-10"
     assert listing.payload["_core_order"] == 0
-    # Sorted on the original case (as the producer sorts), then folded for
-    # statistics; the technologies come from title + description.
+    # Sorted on the original case, then folded for statistics; the
+    # technologies come from title + description.
     assert listing.payload["_core_statistics_tags"] == [
         "large companies",
         "developer",
         "python",
     ]
-    assert result.next_cursor["descriptions"] == {"job-1": "Build APIs and ship."}
+    assert result.next_cursor["descriptions"] == {uid(1): "Build APIs and ship."}
     assert normalize_offer("jobscout24", listing.payload) == {
         "title": "Python Developer",
         "company": "ACME",
@@ -106,32 +134,47 @@ def test_public_fields_selectors_and_detail_are_preserved(monkeypatch):
     }
 
 
-def test_sponsored_badge_and_workload_never_become_tags(monkeypatch):
+def test_the_abstract_is_the_description_and_saves_the_detail(monkeypatch):
+    result, requests = fetch(
+        {"default": page(card(abstract="Ship Django services."))},
+        monkeypatch=monkeypatch,
+    )
+
+    assert len(requests) == 10  # listing pages only: no detail page
+    payload = result.listings[0].payload
+    assert payload["_core_description"] == "Ship Django services."
+    assert "django" in payload["_core_statistics_tags"]
+    # The cursor caches only what cost a detail page.
+    assert result.next_cursor["descriptions"] == {}
+    assert result.next_cursor["detail_attempts"] == 0
+
+
+def test_workload_and_home_office_never_become_plain_tags(monkeypatch):
     result, _requests = fetch(
-        {"default": page(card(badges=("Top Listing", "80% - 100%", "Home office")))},
+        {"default": page(card(workload="80-100%", home_office="Hybrid"))},
         monkeypatch=monkeypatch,
         details=detail("plain text"),
     )
     payload = result.listings[0].payload
 
-    assert payload["badges"] == ["80% - 100%", "Home office"]
-    assert payload["_core_statistics_tags"] == [
-        "home office",
-        "developer",
-        "python",
-    ]
+    assert payload["badges"] == ["80-100%", "Home office (Hybrid)", "Large companies"]
     from jobhunt_core.harvest.normalize import normalize_offer
 
     content = normalize_offer("jobscout24", payload)
-    assert content["employment_type"] == "80% - 100%"
-    assert content["tags"] == ["Home office", "developer", "python"]
+    assert content["employment_type"] == "80-100%"
+    assert content["tags"] == [
+        "Home office (Hybrid)",
+        "Large companies",
+        "developer",
+        "python",
+    ]
     assert content["remote"] is True
 
 
 def test_keywords_are_globally_deduplicated_and_reuse_the_cursor(monkeypatch):
     result, requests = fetch(
         {"default": page(card())},
-        cursor={"descriptions": {"job-1": "Cached"}},
+        cursor={"descriptions": {uid(1): "Cached"}},
         monkeypatch=monkeypatch,
     )
 
@@ -151,13 +194,15 @@ def test_an_empty_page_stops_that_keyword_only(monkeypatch):
     listing_requests = [url for url in requests if "/en/jobs/" in url]
     # informatik exhausts both pages; the other four stop after their page 1.
     assert len(listing_requests) == 6
-    assert {listing.external_id for listing in result.listings} == {"job-1", "job-2"}
+    assert {listing.external_id for listing in result.listings} == {uid(1), uid(2)}
 
 
 def test_recent_order_is_date_descending_then_sweep_order(monkeypatch):
     pages = {"default": page()}
     pages[("informatik", 1)] = page(
-        card(1, date="5 d") + card(2, date="1 d") + card(3, date="5 d")
+        card(1, date="2026-12-05"),
+        card(2, date="2026-12-09"),
+        card(3, date="2026-12-05"),
     )
     result, _requests = fetch(pages, monkeypatch=monkeypatch)
     order = {
@@ -165,17 +210,17 @@ def test_recent_order_is_date_descending_then_sweep_order(monkeypatch):
         for listing in result.listings
     }
 
-    assert order == {"job-2": 0, "job-1": 1, "job-3": 2}
+    assert order == {uid(2): 0, uid(1): 1, uid(3): 2}
     assert result.next_cursor["recent_items"] == 3
 
 
-def test_card_without_detail_url_is_dropped_and_counted(monkeypatch):
+def test_a_result_without_detail_url_is_not_an_offer(monkeypatch):
     pages = {"default": page()}
-    pages[("informatik", 1)] = page(card(1) + card(2, detail=False))
+    pages[("informatik", 1)] = page(card(1), card(2, detail=False))
     result, _requests = fetch(pages, monkeypatch=monkeypatch)
 
-    assert [listing.external_id for listing in result.listings] == ["job-1"]
-    # DT-148 E1: la tarjeta sin URL de detalle se cuenta en el cursor.
+    assert [listing.external_id for listing in result.listings] == [uid(1)]
+    # DT-148 E1: el resultado que no es oferta se cuenta en el cursor.
     assert result.complete and result.error is None
     assert result.next_cursor["invalid"] == 1
 
@@ -185,6 +230,19 @@ def test_an_empty_sweep_fails_instead_of_emptying_the_corpus(monkeypatch):
 
     with pytest.raises(ProviderResponseError, match="no cards"):
         fetch({"default": page()}, monkeypatch=monkeypatch)
+
+
+def test_the_old_card_markup_is_no_longer_read(monkeypatch):
+    """The pre-redesign `li.job-list-item` HTML yields nothing: a page without
+    the JSON-LD results is an empty page, and five of them fail the sweep."""
+    from jobhunt_core.harvest.provider import ProviderResponseError
+
+    old = (
+        '<ul><li class="job-list-item" data-job-id="1" data-job-detail-url="/x/">'
+        '<a class="job-link-detail">Dev</a></li></ul>'
+    )
+    with pytest.raises(ProviderResponseError, match="no cards"):
+        fetch({"default": old}, monkeypatch=monkeypatch)
 
 
 def test_a_blocked_listing_is_a_failure_not_an_empty_page(monkeypatch):
@@ -218,7 +276,7 @@ def test_a_challenge_detail_stops_the_detail_pass_and_travels(monkeypatch):
     from jobhunt_core.harvest.provider import SOFT_BLOCK_STATUS
 
     pages = {"default": page()}
-    pages[("informatik", 1)] = page("".join(card(i) for i in range(1, 6)))
+    pages[("informatik", 1)] = page(*(card(i) for i in range(1, 6)))
     result, requests = fetch(
         pages, monkeypatch=monkeypatch, details="unusual traffic detected"
     )
@@ -235,7 +293,7 @@ def test_a_page_with_jobs_may_mention_captcha(monkeypatch):
     pages[("informatik", 1)] = "<p>Solve the captcha on our form</p>" + page(card(1))
     result, _requests = fetch(pages, monkeypatch=monkeypatch)
 
-    assert [listing.external_id for listing in result.listings] == ["job-1"]
+    assert [listing.external_id for listing in result.listings] == [uid(1)]
 
 
 @pytest.mark.parametrize(
@@ -274,7 +332,7 @@ def test_invalid_scope_fails_before_network(monkeypatch):
 
 def test_cold_cursor_fetches_at_most_twenty_details(monkeypatch):
     pages = {"default": page()}
-    pages[("informatik", 1)] = page("".join(card(i) for i in range(1, 23)))
+    pages[("informatik", 1)] = page(*(card(i) for i in range(1, 23)))
     result, requests = fetch(pages, monkeypatch=monkeypatch)
 
     assert len(result.listings) == 22
@@ -282,21 +340,6 @@ def test_cold_cursor_fetches_at_most_twenty_details(monkeypatch):
     assert result.next_cursor["detail_attempts"] == 20
     assert result.next_cursor["details_fetched"] == 20
     assert result.listings[-1].payload["_core_description"] == ""
-
-
-def test_relative_dates_cover_every_unit_and_unparseable_markers():
-    from datetime import datetime, timezone
-
-    from jobhunt_core.harvest.providers.native_jobscout24 import relative_date_to_iso
-
-    now = datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc)
-    assert relative_date_to_iso("30+ d", now) == "2026-09-14"
-    assert relative_date_to_iso("2 w", now) == "2026-09-30"
-    assert relative_date_to_iso("5 h", now) == "2026-10-14"
-    assert relative_date_to_iso("10 min", now) == "2026-10-14"
-    # Non-empty but unparseable must not sort to the end of the board.
-    assert relative_date_to_iso("just now", now) == "2026-10-14"
-    assert relative_date_to_iso("", now) == ""
 
 
 def test_location_defaults_to_switzerland_and_blank_folds_to_worldwide():
@@ -309,41 +352,31 @@ def test_location_defaults_to_switzerland_and_blank_folds_to_worldwide():
     assert _location("Vattiz") == "Vattiz"
 
 
-def test_cards_parser_reproduces_the_producer_selectors():
+def test_cards_parser_reads_the_search_results_json_ld():
     from jobhunt_core.harvest.providers.native_jobscout24 import _cards
 
-    html = page(
-        card(1, location="Bern / Z&#252;rich")
-        + '<li class="job-list-item " data-job-id="" data-job-detail-url="/x/">'
-        '<a class="job-link-detail">No id</a></li>'
-        + '<li class="job-list-item " data-job-id="job-9" '
-        'data-job-detail-url="/en/job/uuid-9/"><a class="job-link-detail">'
-        "</a></li>"
-    )
-    cards = _cards(html)
+    no_title = card(8, title="")
+    bad_url = card(9)
+    bad_url["item"]["url"] = "https://www.jobscout24.ch/en/company/acme/"
+    cards, invalid = _cards(page(card(1, location="Bern"), no_title, bad_url))
 
-    # A card is defined by its id AND its title: the others are not cards.
-    assert [row["id"] for row in cards] == ["job-1"]
+    # A result is defined by its UUID detail URL AND its title.
+    assert [row["id"] for row in cards] == [uid(1)] and invalid == 2
     assert cards[0]["company"] == "ACME"
-    assert cards[0]["location"] == "Bern / Zürich"
+    assert cards[0]["location"] == "Bern"
     assert cards[0]["badges"] == ["100%", "Large companies"]
-    assert cards[0]["detail_path"] == "/en/job/uuid-1/"
+    assert cards[0]["detail_path"] == f"/en/job/{uid(1)}/"
 
 
-def test_card_text_is_joined_like_the_producer():
+def test_location_falls_back_to_the_content_location():
     from jobhunt_core.harvest.providers.native_jobscout24 import _cards
 
-    html = (
-        '<li class="job-list-item " data-job-id="job-1" data-job-detail-url="/d/">'
-        '<a class="job-link-detail">Senior <em>Python</em><br> Dev</a>'
-        '<p class="job-attributes"><span>A<b>CME</b></span><span>Zug</span></p>'
-        "</li>"
-    )
-    cards = _cards(html)
-
-    assert cards[0]["title"] == "SeniorPythonDev"
-    assert cards[0]["company"] == "ACME"
-    assert cards[0]["badges"] == [] and cards[0]["date"] == ""
+    item = card(1, location=None)
+    item["item"]["contentLocation"] = {
+        "@type": "Place",
+        "address": {"addressLocality": "Zug", "addressRegion": "ZG"},
+    }
+    assert _cards(page(item))[0][0]["location"] == "Zug, ZG"
 
 
 def test_published_at_uses_the_card_date():

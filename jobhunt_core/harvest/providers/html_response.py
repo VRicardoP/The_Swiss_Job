@@ -60,15 +60,8 @@ def looks_like_soft_block(text: str | None) -> bool:
     return bool(_STANDALONE_CAPTCHA_RE.search(lowered))
 
 
-def job_posting_description(html: str, *, max_length: int) -> str:
-    """Plain-text description of the page's JSON-LD `JobPosting`.
-
-    Raises `SoftBlocked` on a soft block: un desafío no se reintenta (era un
-    `ValueError`, que `_read` clasificaba como reintentable) y cuenta como
-    bloqueo del portal (DT-148 A8).
-    """
-    if looks_like_soft_block(html):
-        raise SoftBlocked("detail page is a soft block")
+def json_ld_nodes(html: str):
+    """Every JSON-LD object of the page, `@graph` members included, in order."""
     queue = []
     for attributes, body in _SCRIPT_RE.findall(html):
         if not _JSON_LD_TYPE_RE.search(attributes):
@@ -85,6 +78,19 @@ def job_posting_description(html: str, *, max_length: int) -> str:
         graph = value.get("@graph")
         if isinstance(graph, list):
             queue.extend(graph)
+        yield value
+
+
+def job_posting_description(html: str, *, max_length: int) -> str:
+    """Plain-text description of the page's JSON-LD `JobPosting`.
+
+    Raises `SoftBlocked` on a soft block: un desafío no se reintenta (era un
+    `ValueError`, que `_read` clasificaba como reintentable) y cuenta como
+    bloqueo del portal (DT-148 A8).
+    """
+    if looks_like_soft_block(html):
+        raise SoftBlocked("detail page is a soft block")
+    for value in json_ld_nodes(html):
         kind = value.get("@type")
         if kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind):
             description = value.get("description")
