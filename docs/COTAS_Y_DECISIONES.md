@@ -577,3 +577,9 @@ Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
 | Decisión o cota | Por qué |
 |---|---|
 | **`ix_offrev_search_document` se conserva** aunque marque 0 scans (295 MB) | Es el prefiltro GIN de `o.search_document @@ …` en `saved_search_query.py` (texto `q` de una búsqueda guardada). Marca 0 porque ninguna búsqueda guardada lleva hoy texto. Si se borra, la primera que lo lleve recorrerá `offer_revisions` entera |
+
+## §R. Decisiones del 2026-12-18
+
+| Decisión o cota | Por qué |
+|---|---|
+| **La identidad de arbeitnow, `swiss_schools_hautlac` y `swiss_schools_iscs` depende del título** (#40, VD.15) y NO se arregla | Ninguna ofrece otro identificador. La API de arbeitnow sólo da `slug` y `url`, y los dos llevan el título dentro (`digital-communitymanagerin-lietzow-425939`). Haut-Lac e ISCS no tienen enlace por vacante: el título es lo único que las distingue, y su ancla sintética (`#<título>`) existe porque compartir la URL dejó una sola vacante viva por colegio (VD.1). Editar un título en el portal crea una oferta nueva; la vieja desaparece del portal y la cierra la fusión exacta (mismo texto y ubicación) o, en arbeitnow, el cierre por ausencia (`exhaustive`). Coste: un duplicado transitorio por edición, no una pérdida. Inventar un identificador (p. ej. el hash del texto) lo rompería con cada retoque de la descripción. |
