@@ -1,4 +1,4 @@
-"""core0067: autoría de los filtros de admisión, con downgrade que no la pierde."""
+"""core0067: autoría de los filtros (con downgrade que no la pierde) e índice de FK."""
 
 import asyncio
 import os
@@ -90,3 +90,43 @@ def test_downgrade_refuses_to_drop_authorship(scratch):
     assert execute("SELECT pattern, declared_by FROM admission_filters") == [
         ("praktikum", None)
     ]
+
+
+def test_vacancy_fk_check_finds_ended_incarnations_by_index(scratch):
+    """R-12: la comprobación de la clave foránea al borrar una vacante usa plan
+    GENÉRICO, que no puede aprovechar el índice parcial de las activas."""
+    url, execute = scratch
+    run_alembic(url, "upgrade", "core0067")
+    execute("INSERT INTO sources (id, name, tier) VALUES (gen_random_uuid(), 's', 0)")
+    execute(
+        "INSERT INTO vacancies (id) SELECT gen_random_uuid() FROM generate_series(1, 5000)"
+    )
+    execute(
+        "INSERT INTO source_listings (id, source_id, external_id, url_normalized) "
+        "SELECT v.id, s.id, v.id::text, v.id::text FROM vacancies v, sources s"
+    )
+    execute(
+        "INSERT INTO source_listing_incarnations "
+        "(source_listing_id, vacancy_id, seq, url, ended_at) "
+        "SELECT id, id, 1, 'https://x.test/', now() FROM vacancies"
+    )
+    execute("ANALYZE source_listing_incarnations")
+
+    async def plan():
+        engine = create_async_engine(url, poolclass=sa.pool.NullPool)
+        async with engine.connect() as c:
+            await c.execute(sa.text(f"SET search_path = {settings.CORE_DB_SCHEMA}"))
+            await c.execute(sa.text("SET plan_cache_mode = force_generic_plan"))
+            # La consulta literal del trigger de integridad referencial.
+            await c.execute(
+                sa.text(
+                    "PREPARE ri(uuid) AS SELECT 1 FROM ONLY source_listing_incarnations x "
+                    "WHERE $1 OPERATOR(pg_catalog.=) vacancy_id FOR KEY SHARE OF x"
+                )
+            )
+            rows = await c.execute(sa.text(f"EXPLAIN EXECUTE ri('{uuid.uuid4()}')"))
+            out = "\n".join(rows.scalars())
+        await engine.dispose()
+        return out
+
+    assert "using ix_incarnation_vacancy on" in asyncio.run(plan())
