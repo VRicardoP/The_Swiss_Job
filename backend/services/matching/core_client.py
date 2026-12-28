@@ -415,7 +415,7 @@ _DESCRIPCION_MAX = 500
 def _recortado(items: list[dict]) -> list[dict]:
     recortados = []
     for item in items:
-        vacante = item.get("vacancy")
+        vacante = item.get("vacancy") if isinstance(item, dict) else None
         descripcion = vacante.get("description") if isinstance(vacante, dict) else None
         if isinstance(descripcion, str) and len(descripcion) > _DESCRIPCION_MAX:
             item = {
@@ -999,11 +999,10 @@ class CoreMatching:
         if category is not None:
             page_limit = page_limit or 50
             page_key = f"category:{category}:limit:{page_limit}:{page_key}"
-        if q:
-            page_key = f"q:{q}:{page_key}"
         cache_key = (str(core_profile_id), page_key)
         generation = (_cache_generation, _profile_generations.get(cache_key[0], 0))
-        cached = _etag_cache.get(cache_key)
+        # R-20: una búsqueda ni lee ni alimenta la caché; cada texto es otra clave.
+        cached = None if q else _etag_cache.get(cache_key)
         headers = {"If-None-Match": cached[0]} if cached else {}
         params: dict = {
             "limit": page_limit if category is not None else FEED_PAGE_LIMIT
@@ -1051,8 +1050,10 @@ class CoreMatching:
                 f"payload no-objeto del core en el feed de {core_profile_id}"
             )
         etag = resp.headers.get("etag")
-        if etag:
+        if etag and not q:
             if len(_etag_cache) >= _ETAG_CACHE_MAX:
                 _etag_cache.clear()  # acotado y simple; se rellena con 200s
+            if isinstance(body.get("items"), list):
+                body = {**body, "items": _recortado(body["items"])}
             _etag_cache[cache_key] = (etag, body)
         return body

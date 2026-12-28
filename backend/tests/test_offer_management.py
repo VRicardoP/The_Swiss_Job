@@ -80,6 +80,35 @@ async def test_search_facets_are_not_cached():
     assert core_client._facets_cache == {}
 
 
+async def test_page_cache_ignores_searches_and_trims_descriptions():
+    """R-20: cada texto buscado dejaba en memoria hasta 500 ofertas con su
+    descripción entera."""
+    core_client._etag_cache.clear()
+    body = _paginas(1, 1, 1)[0]
+    body["items"][0]["vacancy"]["description"] = "x" * 5000
+
+    def handler(request):
+        if request.url.path.endswith("/version"):
+            return httpx.Response(503)
+        if request.headers.get("if-none-match"):
+            return httpx.Response(304)
+        return httpx.Response(200, json=body, headers={"etag": '"v1"'})
+
+    m = _matching(None)
+    m._client_factory = mock_factory(handler)
+    pid = uuid.uuid4()
+    for i in range(5):
+        await m._fetch_full_feed(pid, needed=20, q=f"text {i}")
+    assert core_client._etag_cache == {}
+
+    first, _ = await m._fetch_full_feed(pid, needed=20)
+    ((_, cached),) = core_client._etag_cache.values()
+    assert len(cached["items"][0]["vacancy"]["description"]) == 500
+    revalidated, _ = await m._fetch_full_feed(pid, needed=20)
+    assert first == revalidated
+    core_client._etag_cache.clear()
+
+
 async def test_batch_dismiss_sends_one_request_and_maps_refs(seeded, db_session):  # noqa: F811
     user_id, fake, _ = seeded
     ok, refused = str(uuid.uuid4()), str(uuid.uuid4())
