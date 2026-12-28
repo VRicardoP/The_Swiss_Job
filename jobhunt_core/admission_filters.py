@@ -298,10 +298,12 @@ async def restore_unfiltered(session, batch: int = APPLY_BATCH) -> int:
 
 
 async def kept_listing_ids(session, source: str, external_ids: list[str]) -> set[str]:
-    """external_id de los listados de `source` cuya vacante alguien conserva.
+    """external_id de los listados de `source` cuya vacante no se filtra: la
+    conserva un usuario o es de un colegio vigilado (llega también por fuentes
+    generales, sin el prefijo `swiss_schools_`).
 
     Un listado así pasa aunque case un filtro: si no se viera, D7 acabaría
-    cerrando por ausencia una vacante que un usuario tiene guardada.
+    cerrando por ausencia una vacante que `archive_filtered` respeta.
     """
     if not external_ids:
         return set()
@@ -312,7 +314,8 @@ async def kept_listing_ids(session, source: str, external_ids: list[str]) -> set
             "JOIN source_listing_incarnations i ON i.source_listing_id = sl.id "
             "  AND i.ended_at IS NULL "
             "WHERE s.name = :source AND sl.external_id = ANY(:ext) "
-            f"AND {user_state_sql('i.vacancy_id')}"
+            f"AND ({user_state_sql('i.vacancy_id')} "
+            f"     OR {school_sql('i.vacancy_id')})"
         ),
         {"source": source, "ext": external_ids},
     )

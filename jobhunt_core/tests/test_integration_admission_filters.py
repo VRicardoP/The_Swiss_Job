@@ -285,3 +285,50 @@ def test_school_sources_are_never_filtered(db, enabled):  # noqa: F811
     # no pasa porque la fuente carezca de extractor de identidad.
     assert asyncio.run(run("arbeitnow")).listings == ()
     assert asyncio.run(run(native_isp_workday.SOURCE_NAME)) is result
+
+
+def test_download_and_archive_agree_on_a_monitored_school_vacancy(db, enabled):  # noqa: F811
+    """R-04: la vacante de un colegio vigilado que llega por una fuente GENERAL
+    sobrevive igual a los dos caminos. Si la descarga la descarta, deja de
+    refrescarse y la acaba cerrando el barrido por ausencia."""
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    titles = (f"{tok} school", f"{tok} plain")
+    pid, vacs, _ = api._seed_matches(factory, created, titles=titles)
+    school_link = link_to_school(factory, pid, vacs[titles[0]])
+    sql(
+        factory,
+        "INSERT INTO admission_filters (kind, pattern) VALUES ('title_contains', :p)",
+        p=tok,
+    )
+    stored = {
+        r["title"]: r
+        for r in sql(
+            factory,
+            "SELECT o.content->>'title' AS title, s.name AS source, sl.external_id "
+            "FROM vacancies v JOIN offer_revisions o ON o.id = v.current_offer_revision_id "
+            "JOIN source_listing_incarnations i ON i.id = v.primary_incarnation_id "
+            "JOIN source_listings sl ON sl.id = i.source_listing_id "
+            "JOIN sources s ON s.id = sl.source_id WHERE v.id = ANY(:v)",
+            v=list(vacs.values()),
+        )
+    }
+    assert not stored[titles[0]]["source"].startswith("swiss_schools_")
+    rows = tuple(_listing(stored[t]["external_id"], t) for t in titles)
+
+    async def download():
+        async with factory() as session:
+            return await filter_listings(
+                session, stored[titles[0]]["source"], FetchResult(rows, {})
+            )
+
+    kept_on_download = {r.external_id for r in asyncio.run(download()).listings}
+    apply(factory)
+    kept_on_archive = {
+        stored[t]["external_id"]
+        for t in titles
+        if vacancy(factory, vacs[t])["archived_at"] is None
+    }
+    school_link()
+    assert kept_on_archive == {stored[titles[0]]["external_id"]}
+    assert kept_on_download == kept_on_archive
