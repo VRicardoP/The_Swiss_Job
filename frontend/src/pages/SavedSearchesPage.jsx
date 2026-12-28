@@ -38,16 +38,6 @@ const FREQ_OPTIONS = [
 
 function SearchCard({ search, onToggle, onDelete }) {
   const run = useRunSearch();
-  const [running, setRunning] = useState(false);
-
-  async function handleRun() {
-    setRunning(true);
-    try {
-      await run.mutateAsync(search.id);
-    } finally {
-      setRunning(false);
-    }
-  }
 
   const activeFilters = Object.entries(search.filters || {}).filter(
     ([, v]) => v,
@@ -119,8 +109,8 @@ function SearchCard({ search, onToggle, onDelete }) {
           variant="secondary"
           size="sm"
           leftIcon={<Play className="h-3.5 w-3.5" />}
-          loading={running}
-          onClick={handleRun}
+          loading={run.isPending}
+          onClick={() => run.mutate(search.id)}
         >
           Run now
         </Button>
@@ -134,6 +124,11 @@ function SearchCard({ search, onToggle, onDelete }) {
           <Trash2 className="h-3.5 w-3.5" />
         </IconButton>
       </div>
+      {run.isError && (
+        <p role="alert" className="mt-2 text-sm text-error">
+          Could not run the search: {run.error.message}
+        </p>
+      )}
     </Card>
   );
 }
@@ -257,6 +252,7 @@ export default function SavedSearchesPage() {
     });
   }
 
+  const failed = [createSearch, updateSearch, deleteSearch].find((m) => m.isError);
   const searches = data?.data || [];
   const activeCount = searches.filter((s) => s.is_active).length;
 
@@ -291,6 +287,12 @@ export default function SavedSearchesPage() {
             pending={createSearch.isPending}
             searchStore={searchStore}
           />
+        )}
+
+        {failed && (
+          <p role="alert" className="text-sm text-error">
+            Could not update your saved searches: {failed.error.message}
+          </p>
         )}
 
         {error && (

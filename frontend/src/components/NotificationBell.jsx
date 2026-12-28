@@ -50,7 +50,6 @@ export default function NotificationBell() {
           setOpen(!open);
         }}
         aria-label="Notifications"
-        aria-haspopup="menu"
         aria-expanded={open}
         className={cn(
           "relative inline-flex h-9 w-9 items-center justify-center rounded-lg",
@@ -75,7 +74,6 @@ export default function NotificationBell() {
 
       {open && (
         <div
-          role="menu"
           className={cn(
             "absolute right-0 top-11 z-50 w-80 origin-top-right",
             "animate-scale-in rounded-xl border border-border bg-surface shadow-dropdown",
@@ -132,7 +130,7 @@ export default function NotificationBell() {
                 className="flex flex-col items-center gap-2 px-3.5 py-8 text-center"
               >
                 <p className="text-sm text-error">
-                  No se pudieron cargar las notificaciones
+                  Could not load notifications
                 </p>
               </div>
             ) : (

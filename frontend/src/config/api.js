@@ -42,7 +42,14 @@ export function conTecho(init = {}, timeoutMs = TIMEOUT_POR_DEFECTO_MS) {
   if (typeof AbortSignal.any === "function") {
     return { ...init, signal: AbortSignal.any([init.signal, reloj]) };
   }
-  return init;
+  // R-29: sin `any` se combinan a mano; devolver `init` tal cual dejaba la
+  // petición sin techo.
+  const ambos = new AbortController();
+  for (const signal of [init.signal, reloj]) {
+    if (signal.aborted) ambos.abort(signal.reason);
+    else signal.addEventListener("abort", () => ambos.abort(signal.reason), { once: true });
+  }
+  return { ...init, signal: ambos.signal };
 }
 
 // C6: los únicos estados que significan «esta credencial ya no vale». Un 500,

@@ -542,6 +542,23 @@ describe("toda petición tiene techo (A-26)", () => {
     expect(signal.aborted).toBe(true);
   });
 
+  it("sin `AbortSignal.any` conserva los dos cortes (R-29)", async () => {
+    const original = AbortSignal.any;
+    AbortSignal.any = undefined;
+    try {
+      const propio = new AbortController();
+      const porLlamador = conTecho({ signal: propio.signal }, 60_000).signal;
+      const porReloj = conTecho({ signal: new AbortController().signal }, 5).signal;
+      propio.abort();
+      expect(porLlamador.aborted).toBe(true);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(porReloj.aborted).toBe(true);
+      expect(conTecho({ signal: propio.signal }, 60_000).signal.aborted).toBe(true);
+    } finally {
+      AbortSignal.any = original;
+    }
+  });
+
   it("el techo por defecto es holgado respecto al recorrido más lento medido", () => {
     // La cota que no se puede romper: el recorrido completo del feed mide
     // 47,5 s en frío (CLAUDE.md). Un techo por debajo rompería la rama de
