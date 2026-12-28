@@ -128,6 +128,9 @@ export default function MatchPage() {
   const isLoading =
     profileLoading ||
     facetsQuery.isLoading ||
+    // Facetas de la búsqueda ANTERIOR: valen para no desmontar la pantalla,
+    // no para afirmar que la nueva no tiene resultados.
+    facetsQuery.isPlaceholderData ||
     (resultsLoading && (legacyMode || Boolean(activeCategory) || searching));
 
   const grouped = useMemo(() => groupByCategory(allMatches), [allMatches]);

@@ -1,4 +1,9 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { matchApi } from "../config/api";
 
 // Lote del modo de respaldo (sin facetas): el recorrido completo del feed.
@@ -9,6 +14,9 @@ export function useMatchFacets(q = "") {
   return useQuery({
     queryKey: ["match-facets", { q }],
     queryFn: () => matchApi.getFacets({ q }),
+    // R-27: cada búsqueda es otra clave. Sin los datos previos, la pantalla
+    // perdía el buscador (y el foco) en cada pausa al teclear.
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -26,6 +34,15 @@ export function useMatchResults(
     queryFn: () =>
       matchApi.getResults({ limit, offset, category, q, translate: false }),
     enabled,
+    // Sólo dentro de la misma categoría (las ofertas de otra, bajo el título de
+    // la recién elegida, serían falsas) y del mismo modo: con una página de 50
+    // el respaldo calcularía agregados falsos.
+    placeholderData: (previous, previousQuery) => {
+      const before = previousQuery?.queryKey[1];
+      return before?.category === category && before.limit === limit
+        ? previous
+        : undefined;
+    },
   });
 }
 
