@@ -227,7 +227,6 @@ class Settings(BaseSettings):
     TEACHER_ALERT_INITIAL_LOOKBACK_DAYS: int = (
         7  # primera ejecución mira atrás esta ventana
     )
-    SCHEDULER_TEACHER_ALERT_INTERVAL_HOURS: int = 6
 
     # G3/P1-1 — marcas de agua de las tareas de notificación. `now()` de
     # Postgres es el INICIO de la transacción, así que una cosecha larga
