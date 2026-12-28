@@ -13,11 +13,25 @@ quedó sostenida solo por sus tests. El re-ranking de hoy es el cross-encoder
 del núcleo (`jobhunt_core/cross_encoder.py`), que no pasa por Groq.
 """
 
+from functools import lru_cache
 from typing import Any
 
 from fastapi.concurrency import run_in_threadpool
 
 from config import settings
+
+
+# R-22: la llamada ocupa un hilo del threadpool que comparte con bcrypt. Sin esto
+# valían los del SDK (0.37.1): 60 s de lectura y 2 reintentos.
+_TIMEOUT_SECONDS = 30.0
+
+
+@lru_cache(maxsize=1)
+def _groq_client(api_key: str):
+    """Un cliente (con su pool de conexiones) por proceso, no por petición."""
+    from groq import Groq
+
+    return Groq(api_key=api_key, timeout=_TIMEOUT_SECONDS, max_retries=0)
 
 
 class GroqService:
@@ -27,9 +41,7 @@ class GroqService:
         self.client = None
         self.redis = redis_client
         if settings.GROQ_API_KEY:
-            from groq import Groq
-
-            self.client = Groq(api_key=settings.GROQ_API_KEY)
+            self.client = _groq_client(settings.GROQ_API_KEY)
 
     @property
     def is_available(self) -> bool:
