@@ -332,3 +332,14 @@ def test_download_and_archive_agree_on_a_monitored_school_vacancy(db, enabled): 
     school_link()
     assert kept_on_archive == {stored[titles[0]]["external_id"]}
     assert kept_on_download == kept_on_archive
+
+
+def test_repeating_the_same_put_queues_the_task_again(db, enabled):  # noqa: F811
+    """R-10: si el encolado se perdió, repetir el PUT debe volver a aplicarlo."""
+    factory, created = db
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    pattern = "adm" + uuid.uuid4().hex[:8]
+    assert put(factory, token, [pattern]).json()["added"] == 1
+    again = put(factory, token, [pattern])
+    assert again.json()["added"] == again.json()["removed"] == 0
+    assert enabled == [1, 1]

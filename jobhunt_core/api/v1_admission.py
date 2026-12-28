@@ -84,8 +84,9 @@ async def put_admission_filters(
     )
     changes = await admission_filters.declare(session, body.patterns)
     await session.commit()
-    if changes["added"] or changes["removed"]:
-        from jobhunt_core.tasks.admission import apply_filters_task
+    # SIEMPRE, también sin cambios (R-10): la tarea es idempotente y repetir el
+    # PUT es la única forma de recuperar un encolado perdido o agotado.
+    from jobhunt_core.tasks.admission import apply_filters_task
 
-        apply_filters_task.apply_async()
+    apply_filters_task.apply_async()
     return {**changes, "filters": await admission_filters.list_filters(session)}
