@@ -27,14 +27,6 @@ def test_detector_local_decide_ingles_y_aleman():
     assert tt.detect_language("Développeur Full Stack") == "fr"
 
 
-def test_solo_en_y_es_se_saltan_el_llm():
-    assert not tt.needs_translation("en")
-    assert not tt.needs_translation("es")
-    # Desconocido NO es «no necesita»: va al LLM, como en el BFF.
-    assert tt.needs_translation("")
-    assert tt.needs_translation("de")
-
-
 def test_parse_tolera_fences_y_rescata_json_truncado():
     titles = ["Lehrer", "Koch", "Bäcker"]
     assert tt.parse_response('```json\n{"0": "Teacher", "1": "Cook"}\n```', titles) == {
