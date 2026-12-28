@@ -143,10 +143,24 @@ if [[ "$MODO" != "--config-only" ]]; then
 fi
 
 TMP="$(mktemp -d)"
+# R-45: con la base ya migrada, la imagen anterior no conoce la cabeza nueva: el
+# núcleo queda en `not_ready` (H16) y el BFF muere en `alembic upgrade head`. El
+# compose .before sólo es una vuelta atrás si las dos imágenes esperan la misma
+# cabeza; si alguna no se pudo leer, se supone que hubo migración.
+CABEZA_ANTES=""; CABEZA_NUEVA=""
+vuelta_atras() {
+  if [[ "$SERVICIO" == frontend || ( -n "$CABEZA_ANTES" && "$CABEZA_ANTES" == "$CABEZA_NUEVA" ) ]]; then
+    echo "Vuelta atrás: ssh nas \"cp $E/$COMPOSE.before-$SERVICIO-$SHA $E/$COMPOSE\" && recrear ${SERVICIOS[*]}"
+    return
+  fi
+  echo "SIN vuelta atrás por compose: con migración sólo se avanza (${CABEZA_ANTES:-desconocida} -> ${CABEZA_NUEVA:-desconocida})."
+  echo "  La imagen anterior no arranca sana contra la cabeza nueva: corrige y vuelve a desplegar."
+  echo "  Un downgrade, sólo a mano, con la imagen NUEVA y tras una copia: más de uno destruye datos."
+}
 # A-63: un fallo tras promover el compose deja la vuelta atrás a la vista. EXIT y
 # no ERR: los `ABORTA ... exit 1` no disparan ERR.
-trap 'rc=$?; rm -rf "$TMP"; if (( rc )) && [[ -n "${PROMOVIDO:-}" ]]; then
-  echo "FALLÓ tras promover el compose. Vuelta atrás: ssh nas \"cp $E/$COMPOSE.before-$SERVICIO-$SHA $E/$COMPOSE\" && recrear ${SERVICIOS[*]}" >&2
+trap 'rc=$?; rm -rf "$TMP"; if (( rc )) && [[ -n "${PROMOVIDO:-}${MIGRADO:-}" ]]; then
+  echo "FALLÓ con el compose promovido o la migración lanzada." >&2; vuelta_atras >&2
 fi' EXIT
 if [[ "$MODO" != "--config-only" ]]; then
   echo "== empaquetando"
@@ -156,6 +170,18 @@ if [[ "$MODO" != "--config-only" ]]; then
   ssh nas "gunzip -c /share/external/DEV3301_1/apps-ssd/swissjob-deploy/$SERVICIO-$SHA.tar.gz | $D load && rm -f /share/external/DEV3301_1/apps-ssd/swissjob-deploy/$SERVICIO-$SHA.tar.gz"
 else
   echo "== config-only: se conserva la imagen viva $IMAGEN"
+fi
+
+if [[ "$SERVICIO" != frontend ]]; then
+  ALEMBIC_HEADS="alembic heads"
+  [[ "$SERVICIO" == core ]] && ALEMBIC_HEADS="alembic -c jobhunt_core/alembic.ini heads"
+  CABEZA_ANTES="$(ssh nas "$D exec $CONTENEDOR_SALUD $ALEMBIC_HEADS" 2>/dev/null | cut -d' ' -f1 || true)"
+  CABEZA_NUEVA="$CABEZA_ANTES"  # --config-only conserva la imagen
+  if [[ "$MODO" != "--config-only" ]]; then
+    # shellcheck disable=SC2086  (se quiere la división en palabras)
+    CABEZA_NUEVA="$(docker run --rm --entrypoint "" "$IMAGEN" $ALEMBIC_HEADS | cut -d' ' -f1)"
+  fi
+  echo "== cabeza de migraciones: ${CABEZA_ANTES:-desconocida} -> ${CABEZA_NUEVA:-desconocida}"
 fi
 
 echo "== copia .before y cambio de etiqueta sólo para ${SERVICIOS[*]} (trampa 4)"
@@ -255,6 +281,7 @@ if [[ "$SERVICIO" == core ]]; then
   # El runtime R5 usa una base aislada. Se toma su URL exacta del contenedor
   # vivo y se ajusta sólo el nombre de base del DSN admin en ficheros efímeros;
   # así no se imprimen credenciales ni se migra por error la base genérica.
+  [[ "$CABEZA_ANTES" == "$CABEZA_NUEVA" ]] || MIGRADO=1
   ssh nas bash -s -- "$D" "$CONTENEDOR_API" "$IMAGEN" <<'REMOTE_CORE_MIGRATE'
 set -euo pipefail
 D="$1"; API="$2"; IMAGEN="$3"
@@ -366,5 +393,5 @@ if [[ -n "$ENV_PORTAL_BACKUP" ]]; then
   ssh nas "rm -f '$ENV_PORTAL_BACKUP'"
 fi
 echo "== listo: $IMAGEN"
-echo "   vuelta atrás: ssh nas 'cp $E/$COMPOSE.before-$SERVICIO-$SHA $E/$COMPOSE' && recrear"
+vuelta_atras
 echo "   y RECUERDA: copiar el compose a deploy/nas/ con los secretos sustituidos (T13 §7)"
