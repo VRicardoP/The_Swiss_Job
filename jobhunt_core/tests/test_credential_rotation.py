@@ -164,6 +164,51 @@ def test_el_solape_olvidado_alerta_y_el_reciente_no(db):  # noqa: F811
     assert "rotacion-solape" not in nombres(cerrado)
 
 
+@pytest.mark.parametrize(
+    ("nombre", "caducidades", "avisa"),
+    [
+        ("caduca-pronto", [10], True),
+        ("caduca-tarde", [80], False),
+        # Solape en curso: la vieja caduca a propósito, la nueva aguanta.
+        ("caduca-solape", [10, 80], False),
+        ("caduca-nunca", [10, None], False),
+    ],
+)
+def test_expiry_alert_looks_at_the_longest_lived_credential(
+    db,  # noqa: F811
+    nombre,
+    caducidades,
+    avisa,
+):
+    """R-03: el día que caduca la última, todo el /v1 responde 401 a ese
+    consumidor, y nada lo avisaba antes."""
+    factory, _ = db
+    cid = _consumer(factory, nombre)
+
+    async def go():
+        async with factory() as s:
+            for dias in caducidades:
+                key_id, _secret = await credentials.create_credential(
+                    s,
+                    cid,
+                    ["vacancies:read"],
+                    expires_at=datetime.now(timezone.utc) + timedelta(days=dias or 1),
+                )
+                if dias is None:  # las dos de producción nacieron sin fecha
+                    await s.execute(
+                        sa.text(
+                            "UPDATE consumer_credentials SET expires_at = NULL "
+                            "WHERE key_id = :k"
+                        ),
+                        {"k": key_id},
+                    )
+            await s.commit()
+            return await credentials.active_credential_alerts(s)
+
+    codigos = [a["code"] for a in asyncio.run(go()) if a["consumer"] == nombre]
+    assert codigos == (["credencial_por_caducar"] if avisa else [])
+
+
 def test_add_scope_is_separate_idempotent_and_immediate(db):  # noqa: F811
     factory, _ = db
     cid = _consumer(factory, "scope-aditivo")
