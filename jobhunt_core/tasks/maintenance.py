@@ -30,7 +30,7 @@ def archive_sweep_task() -> dict:
 @celery_app.task(name="jobhunt.maintenance.dedup_lex_backfill")
 def dedup_lex_backfill_task() -> dict:
     """One-shot post-deploy del Track R (P1-1 revisión): backfill LÉXICO
-    completo — el beat solo cubre 26 h y el corpus antiguo (holdout incl.)
+    completo — el beat solo cubre 50 h y el corpus antiguo (holdout incl.)
     jamás recibiría candidatos léxicos. Lanzar UNA vez tras desplegar."""
     from jobhunt_core.dedup import lexical_backfill
 

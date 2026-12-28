@@ -145,12 +145,15 @@ class CoreSettings(BaseSettings):
     # SIM_MIN hereda el umbral del dedup semántico legado (0,95) como punto
     # de partida operativo — B.3 dejó los SIM_* abiertos y la precisión
     # medida contra el oráculo dirá si hay que subirlo. KNN acota vecinos por
-    # vacante nueva; WINDOW = ventana incremental. D2 (2026-11-26): 26 h = la
-    # cadencia diaria + 2 h de margen; con 48 h cada vacante se escaneaba DOS
-    # veces (~941 s/día, el 11 % del tiempo de PostgreSQL).
+    # vacante nueva; WINDOW = ventana incremental. 50 h = dos noches +
+    # 2 h de margen (R-13): `dedup_nightly` se salta la noche si la cosecha no ha
+    # acabado, y con 26 h lo creado en ese hueco no se escaneaba nunca. Coste:
+    # cada vacante se escanea dos veces, unos 941 s/día de PostgreSQL frente a
+    # la mitad (medido con 48 h el 2026-11-26, D2). El ON CONFLICT lo hace
+    # idempotente. Dos noches SEGUIDAS saltadas siguen dejando hueco.
     CORE_DEDUP_SIM_MIN: float = 0.95
     CORE_DEDUP_KNN: int = 5
-    CORE_DEDUP_SCAN_WINDOW_H: int = Field(default=26, ge=1)
+    CORE_DEDUP_SCAN_WINDOW_H: int = Field(default=50, ge=1)
     # D2: interruptor de la fusión diaria (dedup_merge.py). La detección sigue
     # aunque se apague.
     CORE_DEDUP_MERGE_ENABLED: bool = True

@@ -62,3 +62,9 @@ def test_ce_backend_se_lee_de_su_variable_y_rechaza_lo_desconocido(monkeypatch):
     assert Settings().CE_BACKEND == "onnx-cpu"
     with pytest.raises(ValidationError):
         Settings(CE_BACKEND="onnx")
+
+
+def test_dedup_window_survives_one_skipped_night():
+    """R-13: `dedup_nightly` puede saltarse una noche (cosecha aún en curso); la
+    pasada siguiente tiene que alcanzar lo creado desde la penúltima."""
+    assert Settings().CORE_DEDUP_SCAN_WINDOW_H > 2 * 24
