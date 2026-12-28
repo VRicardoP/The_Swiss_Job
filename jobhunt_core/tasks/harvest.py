@@ -93,9 +93,11 @@ def run_scope_task(
         # Transitorios (HTTP, BD): AQUÍ sí retry.
         logger.error("harvest.run_scope %s falló: %s", scope_id, exc)
         raise self.retry(exc=exc, countdown=120)
-    if result.status == "error":
+    if result.status == "error" and result.blocked_with is None:
         # 'stale'/'skipped'/'partial'/'not_found' NO se reintentan (no son
-        # fallos de fuente).
+        # fallos de fuente). Un BLOQUEO del portal tampoco (R-06): insistir a
+        # los 120 s es lo que nos pide que no hagamos, y contaría doble en el
+        # kill-switch. Espera a la ventana siguiente.
         raise self.retry(exc=RuntimeError(result.error or "run error"), countdown=120)
     return {
         "scope_id": result.scope_id,
@@ -105,6 +107,7 @@ def run_scope_task(
         # Sin esto, un 'partial' por fallo a mitad de barrido era indistinguible en el
         # resultado Celery de un 'partial' por tope de páginas (auditoría G10 P3-3).
         "error": result.error,
+        "blocked_with": result.blocked_with,
     }
 
 

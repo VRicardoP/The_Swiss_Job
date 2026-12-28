@@ -1,6 +1,7 @@
 """Tres bloqueos seguidos del portal y Core deja de pedirle."""
 
 import asyncio
+from contextlib import asynccontextmanager
 
 import httpx
 import sqlalchemy as sa
@@ -8,12 +9,14 @@ import sqlalchemy as sa
 from jobhunt_core.harvest.provider import BaseProvider, ProviderResponseError
 from jobhunt_core.harvest.runner import run_scope
 from jobhunt_core.harvest.types import FetchResult, RawListing
+from jobhunt_core.tasks import harvest
 from jobhunt_core.tests.test_integration_harvest import (  # noqa: F401
     CollectSink,
     _seed_scopes,
     db,
     pytestmark,
 )
+from jobhunt_core.tests.test_integration_runs import db as runs_db  # noqa: F401
 
 
 class _Portal(BaseProvider):
@@ -228,3 +231,49 @@ def test_el_censo_de_salud_canta_los_scopes_apagados_por_bloqueo(db, caplog):  #
         "apagados_por_bloqueo" in str(m) or "DESHABILITADOS por bloqueo" in str(m)
         for m in caplog.messages
     )
+
+
+def test_un_bloqueo_no_se_reintenta_y_cuenta_una_vez(runs_db, monkeypatch):  # noqa: F811
+    """R-06: reintentar a los 120 s vuelve a golpear al portal que dijo «para»
+    y gasta dos de los tres bloqueos del kill-switch en un solo episodio."""
+    factory, made = runs_db
+    (scope_id,) = _seed_scopes(factory, made, 1)
+    made["sources"].append(made["source"])  # la limpieza de `runs_db` la busca ahí
+
+    @asynccontextmanager
+    async def sessions():
+        yield factory
+
+    provider = _Portal(["429", "429"])
+    monkeypatch.setattr(harvest, "task_session_factory", sessions)
+    monkeypatch.setattr(harvest, "get_provider", lambda _name: provider)
+    try:
+        blocked = harvest.run_scope_task.apply(args=[scope_id])
+        after_block = _state(factory, scope_id)
+        calls_after_block = provider.calls
+        # Un fallo que NO es bloqueo sigue teniendo su reintento.
+        provider.script = ["fail", "fail"]
+        failed = harvest.run_scope_task.apply(args=[scope_id])
+    finally:
+        made["runs"].extend(_run_ids(factory, scope_id))
+
+    assert calls_after_block == 1
+    assert after_block.consecutive_blocks == 1
+    assert blocked.successful() and blocked.result["status"] == "error"
+    assert blocked.result["blocked_with"] == 429
+    assert not failed.successful() and provider.calls == 3
+
+
+def _run_ids(factory, scope_id):
+    async def go():
+        async with factory() as session:
+            return (
+                await session.scalars(
+                    sa.text(
+                        "SELECT run_id FROM source_harvest_runs WHERE scope_id = :sid"
+                    ),
+                    {"sid": scope_id},
+                )
+            ).all()
+
+    return asyncio.run(go())

@@ -151,16 +151,20 @@ async def run_scope(
             # fuente (sin backoff) — sube a la tarea, que falla sin retry.
             raise
         except Exception as exc:
+            blocked_with = blocking_status(exc)
             await _record_failure_safe(
                 session,
                 scope_id,
                 claim_token,
                 state_snapshot=state_snapshot,
-                blocked_with=blocking_status(exc),
+                blocked_with=blocked_with,
             )
             logger.warning("scope %s: fetch falló: %s", scope_id, exc)
             return ScopeRunResult(
-                scope_id=scope_id, status="error", error=str(exc)[:200]
+                scope_id=scope_id,
+                status="error",
+                error=str(exc)[:200],
+                blocked_with=blocked_with,
             )
 
         try:
@@ -290,6 +294,7 @@ async def run_scope(
             listings=len(result.listings),
             pages=result.pages_fetched,
             error=result.error[:200] if result.error else None,
+            blocked_with=result.blocked_with,
             detail=result.next_cursor.get(ADMISSION_CURSOR_KEY, {}),
         )
 

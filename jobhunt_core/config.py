@@ -109,10 +109,11 @@ class CoreSettings(BaseSettings):
     # inspira en el kill-switch de compliance del legacy (3 bloqueos seguidos = fuente
     # rota), pero OJO A LA UNIDAD (auditoría G10 P3-3): aquí se cuentan INTENTOS DE
     # TAREA, no barridos. Un fallo blando (sobre roto en la página k>1) suma 1 por
-    # barrido, pero uno duro (fallo en la página 1, 429, cuerpo no-JSON) suma 1 y
-    # dispara `self.retry(max_retries=1)`, que suma otro: un solo fallo lógico avanza
-    # el contador 2. La dirección es segura —avisa antes, no después—, pero 3 significa
-    # «dos fallos duros seguidos», no «tres cosechas rotas».
+    # barrido, pero uno duro (fallo en la página 1, cuerpo no-JSON) suma 1 y dispara
+    # `self.retry(max_retries=1)`, que suma otro: un solo fallo lógico avanza el
+    # contador 2. La dirección es segura —avisa antes, no después—, pero 3 significa
+    # «dos fallos duros seguidos», no «tres cosechas rotas». Un BLOQUEO del portal
+    # (403/429/503 o desafío) no se reintenta y suma 1 por ventana (R-06).
     # STALE_ALERT=7 d avisa con MESES de margen sobre los 120 d a partir de los
     # cuales el archivado ADR-07 empieza a retirar vacantes todavía publicadas.
     CORE_HARVEST_MAX_CONSECUTIVE_FAILURES: int = 3
