@@ -45,6 +45,10 @@ TWELVE_HOUR_SOURCES = frozenset(
 )
 # Fuentes de cuota de pago: una pasada por semana (JSearch cobra por página).
 WEEKLY_SOURCES = frozenset({"jsearch"})
+# Lo que un intento puede tardar en empezar tras su despacho (cola y reintento).
+# Sin restarlo, el backoff de N horas nunca vence en el despacho de N horas
+# después y dura siempre una ventana de más (R-07).
+BACKOFF_START_TOLERANCE_S = 15 * 60
 
 
 @celery_app.task(name="jobhunt.harvest.run_scope", bind=True, max_retries=1)
@@ -260,7 +264,7 @@ def backoff_elapsed(
     return (
         delay == 0
         or seconds_since_attempt is None
-        or seconds_since_attempt >= delay * 3600
+        or seconds_since_attempt >= delay * 3600 - BACKOFF_START_TOLERANCE_S
     )
 
 
