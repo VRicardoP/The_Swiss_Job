@@ -30,6 +30,8 @@ def _altas_exact_match() -> dict:
         native_json,
         native_rss,
         native_chmedia,
+        native_financejobs,
+        native_irishjobs,
         native_publicjobs,
     )
     from jobhunt_core.harvest.providers import native_nav, native_thehub
@@ -61,6 +63,8 @@ def _altas_exact_match() -> dict:
         native_nav.SOURCE_NAME: native_nav.register_handlers,
         native_thehub.SOURCE_NAME: native_thehub.register_handlers,
         native_jobgether.SOURCE_NAME: native_jobgether.register_handlers,
+        native_financejobs.SOURCE_NAME: native_financejobs.register_handlers,
+        native_irishjobs.SOURCE_NAME: native_irishjobs.register_handlers,
         native_swissdevjobs.SOURCE_NAME: native_swissdevjobs.register_handlers,
         native_jobroom.SOURCE_NAME: native_jobroom.register_handlers,
         native_adzuna.SOURCE_NAME: native_adzuna.register_handlers,
