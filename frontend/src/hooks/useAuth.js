@@ -127,6 +127,33 @@ export function useRegister() {
   });
 }
 
+// `false` también mientras carga y si la consulta falla: ante la duda no se
+// ofrece un alta que el servidor rechazaría con 403.
+export function useRegistration() {
+  const { data, isLoading } = useQuery({
+    queryKey: ["auth", "registration"],
+    queryFn: () => authApi.registration(),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  return { enabled: data?.enabled === true, isLoading };
+}
+
+export function useChangePassword() {
+  const logout = useAuthStore((s) => s.logout);
+  const navigate = useNavigate();
+
+  return useMutation({
+    mutationFn: ({ currentPassword, newPassword }) =>
+      authApi.changePassword(currentPassword, newPassword),
+    // El servidor ya revocó todas las sesiones: sólo queda cerrar en local.
+    onSuccess: () => {
+      logout();
+      navigate("/login");
+    },
+  });
+}
+
 export function useLogout() {
   const qc = useQueryClient();
   const logout = useAuthStore((s) => s.logout);

@@ -1,11 +1,12 @@
 import { useId, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { useLogin } from "../hooks/useAuth";
+import { useLogin, useRegistration } from "../hooks/useAuth";
 import useAuthStore from "../stores/authStore";
 
 export default function LoginPage() {
   const token = useAuthStore((s) => s.token);
   const login = useLogin();
+  const registration = useRegistration();
   // A-37: `id` + `htmlFor` en los dos campos. Los `<label>` eran HERMANOS del
   // `<input>`, sin asociación y sin `aria-label`, así que un lector de pantalla
   // anunciaba «edición, en blanco» sin nombre accesible y el clic en la
@@ -105,12 +106,14 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-text-secondary">
-          No account?{" "}
-          <Link to="/register" className="text-swiss-red font-medium hover:underline">
-            Register
-          </Link>
-        </p>
+        {registration.enabled && (
+          <p className="mt-6 text-center text-sm text-text-secondary">
+            No account?{" "}
+            <Link to="/register" className="text-swiss-red font-medium hover:underline">
+              Register
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );

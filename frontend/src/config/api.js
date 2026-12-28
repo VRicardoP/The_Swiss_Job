@@ -241,6 +241,19 @@ export const profileApi = {
 };
 
 export const authApi = {
+  // Público: dice si el servidor admite altas.
+  registration() {
+    return request("/auth/registration");
+  },
+
+  // Responde 204 y corta TODAS las sesiones, ésta incluida.
+  changePassword(current_password, new_password) {
+    return authRequest("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    });
+  },
+
   register(email, password, gdpr_consent) {
     return request("/auth/register", {
       method: "POST",
