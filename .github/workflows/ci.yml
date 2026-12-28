@@ -272,9 +272,10 @@ jobs:
           # A-74 (2026-12-10): ademas los scripts (exportan claves) y las
           # plantillas `.env*.example`, que se copian a mano a produccion. El
           # guard lee ya las lineas comentadas con el criterio por forma.
-          python3 scripts/check_no_secrets.py deploy/nas docs scripts backend/scripts \
-            .env.example .env.core.prod.example .env.core.admin.prod.example \
-            .env.core.redis.prod.example backend/.env.prod.example
+          # 2026-12-29: todo lo versionado en vez de una lista de directorios, que
+          # dejaba fuera los .md y los composes de la raiz, .github/ y los .py.
+          git ls-files -z '*.md' '*.yml' '*.yaml' '*.sh' '*.example' '*.py' \
+            '*.json' '*.js' '*.jsx' | xargs -0 python3 scripts/check_no_secrets.py
           # A-73 (2026-12-10): la topologia que de verdad corre en el NAS y los
           # composes `qnap` tambien se validan. Sus `env_file` son rutas
           # ABSOLUTAS del NAS que no existen en CI ("env file ... not found");

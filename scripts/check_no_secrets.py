@@ -25,9 +25,14 @@ en vez de formas no es un guard.** La versión anterior de
 `check_compose_exposure.py` tenía el mismo defecto con una lista de literales
 quemados.
 
+Ampliado el 2026-12-29 con las formas que daban 0 hallazgos: tiradas
+hexadecimales (`openssl rand -hex 32` sólo tiene dos clases de carácter) y
+credenciales en mitad de una línea (`EN_LINEA`: `Bearer`, `--requirepass`,
+`redis-cli -a`, JSON, asignaciones en minúsculas). El CI le pasa todo lo
+versionado, no una lista de directorios.
+
 Uso: python3 scripts/check_no_secrets.py [ruta ...]   (por defecto deploy/nas)
-Revisa `PATRONES` (`*.yml`, `*.yaml`, `*.md`, `*.sh`, `*.example`) al recibir un
-directorio, y las líneas comentadas con el criterio por forma de `.env`.
+Revisa `PATRONES` al recibir un directorio, y las líneas comentadas con el criterio por forma de `.env`.
 Salida 0 = limpio · 1 = hay literales · 2 = no hay ficheros que comprobar.
 """
 
@@ -36,6 +41,9 @@ from __future__ import annotations
 import pathlib
 import re
 import sys
+from collections.abc import Callable
+
+Criterio = Callable[[str], str | None]
 
 _NOMBRE_SENSIBLE = (
     r"[A-Z_]*(?:PASSWORD|SECRET|KEY|TOKEN|DSN|_URL|URL_ASYNC|API_BASE_URL|_BACKEND|"
@@ -90,7 +98,7 @@ _MIN_LONGITUD_CREDENCIAL = 12
 _MIN_CLASES_CREDENCIAL = 3
 _CLASES_CARACTER = (r"[a-z]", r"[A-Z]", r"\d", r"[^a-zA-Z0-9]")
 # Credencial embebida en una URL: `esquema://usuario:CREDENCIAL@host`.
-CREDENCIAL_EN_URL = re.compile(r"://[^/\s:@]+:(?P<cred>[^@/\s]+)@")
+CREDENCIAL_EN_URL = re.compile(r"://[^/\s:@\"']*:(?P<cred>[^@/\s\"']+)@")
 # Un literal largo sin espacios tras `clave:` que no sea una variable. Excluye lo
 # que legítimamente es largo: imágenes, sumas sha256 de artefactos, nombres de red.
 LITERAL_LARGO = re.compile(
@@ -111,6 +119,42 @@ LITERAL_LARGO = re.compile(
 # tres clases contando el guion y daban 9 falsos positivos en `deploy/nas/`.
 ELEMENTO_DE_LISTA = re.compile(
     r"^\s*-\s+['\"]?(?P<valor>[A-Za-z0-9+=_][A-Za-z0-9+/=_-]{15,})['\"]?\s*$"
+)
+# Una tirada hexadecimal o base64 larga es una credencial generada aunque sólo
+# tenga dos clases: `openssl rand -hex 32` da minúsculas y dígitos, y con el
+# umbral de tres pasaba por marcador. Sin `_` ni `-` a propósito: es lo que
+# distingue el ruido de una frase en kebab-case. Los SHA de git y los digests
+# tienen la misma forma, así que sólo cuenta junto a un nombre o una opción que
+# diga que es un secreto, y nunca si el nombre dice que es un resumen.
+_TIRADA = re.compile(r"(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9+/]{32,}={0,2}")
+# Una `tokenUrl` tampoco lo es; si lleva credencial dentro, la ve `CREDENCIAL_EN_URL`.
+_NOMBRE_INOCUO = re.compile(r"(?:sha\d*|hash|digest|url)$", re.IGNORECASE)
+# Un valor que se declara a sí mismo de desarrollo o de CI (`swissjob_ci_2026`).
+_VALOR_DE_PRUEBA = re.compile(r"[a-z]+(?:_[a-z]+)*_(?:dev|ci|test)_20\d\d")
+# JWT de ejemplo: la firma de uno real no baja de 43 caracteres.
+_JWT_DE_EJEMPLO = re.compile(r"eyJ[\w-]+\.\w{1,8}\.\w{1,8}")
+_VARIABLE = re.compile(r"\$\{[^{}]*\}")
+# Un test lleva contraseñas escritas a mano (`TestPass123!`) que cumplen el umbral
+# general: ahí sólo cuenta lo que parece generado (ver `_es_ruido`).
+_MIN_LONGITUD_EN_TEST = 16
+# Credencial en mitad de una línea, en cualquier tipo de fichero y también
+# comentada. El valor va suelto tras `Bearer`, `--requirepass` y `redis-cli -a`;
+# tras un nombre se exige entrecomillado, o casaría con cualquier expresión de
+# Python (`token = build_token_v2(...)`).
+_SUELTO = r"[\s\"',=]+(?P<cred>[A-Za-z0-9+/=_.~-]{12,})"
+EN_LINEA = (
+    ("cabecera Bearer", re.compile(rf"\bBearer{_SUELTO}")),
+    ("--requirepass", re.compile(rf"--requirepass{_SUELTO}")),
+    ("redis-cli -a", re.compile(rf"\bredis-cli\b.*?[\s\"']-a{_SUELTO}")),
+    ("URL", CREDENCIAL_EN_URL),
+    (
+        "asignación",
+        re.compile(
+            r"(?P<clave>[\w-]*(?:password|passwd|secret|token|api_?key|secret_key)[\w-]*)"
+            r"[\"']?\s*(?::\s*str\s*)?[:=]\s*[\"'](?P<cred>[^\"'\s]{12,})[\"']",
+            re.IGNORECASE,
+        ),
+    ),
 )
 LITERALES_NO_SECRETOS = {
     "AUTH_REFRESH_TOKEN_IN_BODY": {"false"},
@@ -148,6 +192,10 @@ def es_marcador(valor: str) -> bool:
 def parece_credencial(valor: str) -> bool:
     """¿El literal tiene FORMA de credencial generada? (ver los umbrales)"""
     v = valor.strip().strip("'\"")
+    if _VALOR_DE_PRUEBA.fullmatch(v) or _JWT_DE_EJEMPLO.fullmatch(v):
+        return False
+    if _TIRADA.fullmatch(v):
+        return True
     if len(v) < _MIN_LONGITUD_CREDENCIAL:
         return False
     clases = sum(bool(re.search(p, v)) for p in _CLASES_CARACTER)
@@ -181,61 +229,106 @@ def revisar_linea_env(clave: str, valor: str) -> str | None:
     return None
 
 
+def credencial_en_linea(linea: str, es_test: bool = False) -> str | None:
+    """Dónde lleva la línea una credencial por su contexto (`EN_LINEA`), o None."""
+    # `${USUARIO:-x}:${CLAVE}@` partiría la URL por los dos puntos del defecto.
+    linea = _VARIABLE.sub("${X}", linea)
+    for contexto, patron in EN_LINEA:
+        for m in patron.finditer(linea):
+            clave = m.groupdict().get("clave", "")
+            cred = m.group("cred")
+            if _NOMBRE_INOCUO.search(clave) or es_marcador(cred):
+                continue
+            if es_test and (len(cred) < _MIN_LONGITUD_EN_TEST or not _es_ruido(cred)):
+                continue
+            if parece_credencial(cred):
+                return clave or contexto
+    return None
+
+
+def _motivo_env(linea: str) -> str | None:
+    m = CLAVE_SENSIBLE_ENV.match(linea)
+    return revisar_linea_env(m.group("clave"), m.group("valor")) if m else None
+
+
+def _motivo_yaml(linea: str) -> str | None:
+    """`CLAVE: valor` por forma, para el YAML que no es un compose."""
+    m = CLAVE_SENSIBLE.match(linea)
+    return revisar_linea_env(m.group("clave"), m.group("valor")) if m else None
+
+
+def _motivo_compose(linea: str) -> str | None:
+    """Criterio estricto: un compose parametrizado no lleva NINGÚN literal sensible."""
+    m = CLAVE_SENSIBLE.match(linea)
+    # `*_HOST` es un nombre de máquina, no una credencial.
+    if m and not es_variable(m.group("valor")) and not m["clave"].endswith("_HOST"):
+        valor = m.group("valor").strip().strip("'\"").lower()
+        if valor in LITERALES_NO_SECRETOS.get(m.group("clave"), set()):
+            return None
+        return f"{m.group('clave')} lleva un literal"
+    m = LITERAL_LARGO.match(linea)
+    if m and m["clave"] not in CLAVES_LARGAS_LEGITIMAS and not es_variable(m["valor"]):
+        return f"{m['clave']} tiene un literal largo con pinta de token"
+    m = ELEMENTO_DE_LISTA.match(linea)
+    if m and _es_ruido(m["valor"]):
+        return "elemento de lista con pinta de credencial"
+    return None
+
+
+def _es_ruido(valor: str) -> bool:
+    """Más exigente que `parece_credencial`: sin una clave al lado que lo delate."""
+    return bool(_TIRADA.fullmatch(valor)) or (
+        parece_credencial(valor)
+        and all(re.search(p, valor) for p in (r"[a-z]", r"[A-Z]", r"\d"))
+    )
+
+
+def _criterios(ruta: pathlib.Path) -> list[tuple[Criterio, bool]]:
+    """Qué se le aplica a cada fichero: `(criterio, también en comentarios)`.
+
+    El estricto, sólo a los composes. En un `.md` disparaba con anotaciones de
+    Python citadas (`GLASSDOOR_PARTNER_KEY: str = ""`), que tienen la misma forma
+    `clave: valor`, y un workflow de CI lleva a propósito claves de usar y tirar.
+    """
+    es_test = ruta.name.startswith("test_") and ruta.suffix == ".py"
+
+    def en_linea(linea: str) -> str | None:
+        donde = credencial_en_linea(linea, es_test)
+        return f"{donde} lleva una credencial" if donde else None
+
+    criterios: list[tuple[Criterio, bool]] = [(en_linea, True)]
+    if ruta.suffix in (".yml", ".yaml"):
+        es_workflow = ".github" in ruta.parts
+        criterios.insert(0, (_motivo_yaml if es_workflow else _motivo_compose, False))
+    if not es_test:
+        criterios.insert(0, (_motivo_env, True))
+    return criterios
+
+
 def revisar(ruta: pathlib.Path) -> list[str]:
+    criterios = _criterios(ruta)
     hallazgos = []
-    # Las dos regex de YAML sólo se aplican a YAML. En un `.md` disparaban con
-    # anotaciones de Python citadas (`GLASSDOOR_PARTNER_KEY: str = ""`), que
-    # tienen la misma forma `clave: valor` y no son ningún secreto. La de
-    # sintaxis `.env` sí corre en los dos: el formato pegado en la
-    # documentación es justo ése.
-    es_yaml = ruta.suffix in (".yml", ".yaml")
     for n, linea in enumerate(ruta.read_text(encoding="utf-8").splitlines(), 1):
         # Una línea comentada no se ejecuta, pero se publica igual: un
         # `# CLAVE=valor` olvidado en un `.example` o un `.sh` es una fuga. Se
-        # le aplica sólo el criterio por FORMA de `.env`; el estricto de YAML
-        # dispararía con cualquier comentario que cite una clave.
+        # le aplican sólo los criterios por FORMA; el estricto dispararía con
+        # cualquier comentario que cite una clave.
         comentada = linea.lstrip().startswith("#")
         if comentada:
             linea = linea.lstrip().lstrip("#")
-        m = CLAVE_SENSIBLE_ENV.match(linea)
-        if m:
-            motivo = revisar_linea_env(m.group("clave"), m.group("valor"))
-            if motivo is not None:
-                hallazgos.append(f"{ruta}:{n}: {motivo}")
-            continue
-        if comentada or not es_yaml:
-            continue
-        m = CLAVE_SENSIBLE.match(linea)
-        if m and not es_variable(m.group("valor")):
-            valor = m.group("valor").strip().strip("'\"").lower()
-            if valor in LITERALES_NO_SECRETOS.get(m.group("clave"), set()):
-                continue
-            hallazgos.append(f"{ruta}:{n}: {m.group('clave')} lleva un literal")
-            continue
-        m = LITERAL_LARGO.match(linea)
-        if (
-            m
-            and m.group("clave") not in CLAVES_LARGAS_LEGITIMAS
-            and not es_variable(m.group("valor"))
-        ):
-            hallazgos.append(
-                f"{ruta}:{n}: {m.group('clave')} tiene un literal largo con pinta de token"
-            )
-            continue
-        m = ELEMENTO_DE_LISTA.match(linea)
-        if (
-            m
-            and parece_credencial(m.group("valor"))
-            and all(re.search(p, m.group("valor")) for p in (r"[a-z]", r"[A-Z]", r"\d"))
-        ):
-            hallazgos.append(f"{ruta}:{n}: elemento de lista con pinta de credencial")
+        motivos = (
+            c(linea) for c, en_comentario in criterios if en_comentario or not comentada
+        )
+        motivo = next(filter(None, motivos), None)
+        if motivo is not None:
+            hallazgos.append(f"{ruta}:{n}: {motivo}")
     return hallazgos
 
 
 # Lo que se revisa al recibir un directorio. `.sh` y `*.example` además de
 # YAML y Markdown (A-74): los scripts de despliegue exportan claves y los
 # `.env*.example` son la plantilla que se copia a mano a producción.
-PATRONES = ("*.yml", "*.yaml", "*.md", "*.sh", "*.example")
+PATRONES = ("*.yml", "*.yaml", "*.md", "*.sh", "*.example", "*.py", "*.json")
 
 
 def main(argv: list[str]) -> int:
