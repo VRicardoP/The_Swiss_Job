@@ -6,6 +6,8 @@
 # D10 (2026-11-26, desplegado en 5d316c2): `CORE_GROQ_API_KEY` solo en core-ops-worker.
 # 2026-12-16: la traducción es A PETICIÓN (`POST /v1/title-translations`): la clave
 # pasa a core-api y sale del ops-worker, que ya no traduce nada.
+# R-46 (2026-12-29): lo regenera `scripts/sync_nas_compose.py` al final de cada
+# despliegue; los comentarios, sólo en esta cabecera.
 name: unification-e15-20260914
 services:
   core-api:
@@ -34,7 +36,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-b132de4
+    image: swissjob-core:point5-80c7bab
     logging:
       driver: json-file
       options:
@@ -100,7 +102,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-b132de4
+    image: swissjob-core:point5-80c7bab
     logging:
       driver: json-file
       options:
@@ -155,7 +157,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-b132de4
+    image: swissjob-core:point5-80c7bab
     logging:
       driver: json-file
       options:
@@ -207,7 +209,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-b132de4
+    image: swissjob-core:point5-80c7bab
     logging:
       driver: json-file
       options:

@@ -394,4 +394,9 @@ if [[ -n "$ENV_PORTAL_BACKUP" ]]; then
 fi
 echo "== listo: $IMAGEN"
 vuelta_atras
-echo "   y RECUERDA: copiar el compose a deploy/nas/ con los secretos sustituidos (T13 §7)"
+# R-46: $TMP/compose.yml es el que se acaba de promover. Sólo escribe en el árbol
+# local; si no puede, el despliegue ya está hecho y sigue siendo bueno.
+echo "== copia versionada de la topología"
+if ! python3 scripts/sync_nas_compose.py "$TMP/compose.yml" "deploy/nas/$COMPOSE"; then
+  echo "AVISO: deploy/nas/$COMPOSE no se ha sincronizado; el despliegue NO está afectado" >&2
+fi
