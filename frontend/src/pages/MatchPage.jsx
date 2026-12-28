@@ -8,6 +8,7 @@ import {
   History,
 } from "lucide-react";
 import {
+  LEGACY_FEED_LIMIT,
   useDismissals,
   useTitleTranslations,
   useMatchFacets,
@@ -84,10 +85,11 @@ export default function MatchPage() {
   const {
     data: results,
     isLoading: resultsLoading,
+    isFetching: resultsFetching,
     isError,
     error,
   } = useMatchResults(
-    facetsEnabled ? PAGE_SIZE : 3000,
+    facetsEnabled ? PAGE_SIZE : LEGACY_FEED_LIMIT,
     facetsEnabled ? categoryOffset : 0,
     facetsEnabled ? activeCategory : null,
     legacyMode || (facetsEnabled && (Boolean(activeCategory) || Boolean(q))),
@@ -575,7 +577,12 @@ export default function MatchPage() {
               </Button>
               <Button
                 variant="outline"
-                disabled={categoryOffset + visibleMatches.length >= categoryTotal}
+                // R-26: con la página repidiéndose tras un descarte, avanzar
+                // partiría de una lista que aún no se ha rellenado.
+                disabled={
+                  resultsFetching ||
+                  categoryOffset + visibleMatches.length >= categoryTotal
+                }
                 onClick={() => setCategoryOffset((offset) => offset + PAGE_SIZE)}
               >
                 Next

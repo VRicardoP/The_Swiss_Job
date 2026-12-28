@@ -30,6 +30,7 @@ import MatchPage from "./MatchPage";
 const estado = vi.hoisted(() => ({ facets: undefined, perfil: undefined }));
 
 vi.mock("../hooks/useMatch", () => ({
+  LEGACY_FEED_LIMIT: 3000,
   useMatchFacets: () => estado.facets,
   useMatchResults: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
   useSubmitFeedback: () => ({ mutate: () => {} }),
