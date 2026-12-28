@@ -23,6 +23,7 @@ from services import token_store
 from models.user_profile import UserProfile
 from schemas.auth import (
     AuthResponse,
+    PasswordChange,
     RegistrationStatus,
     TokenRefresh,
     UserLogin,
@@ -222,6 +223,33 @@ async def logout(
     except (HTTPException, ValueError, TypeError):
         pass
     return None
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def change_password(
+    request: Request,
+    body: PasswordChange,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Cambia la contraseña y cierra TODAS las sesiones, también la que pide el
+    cambio: hay que volver a entrar con la nueva.
+
+    La contraseña actual errónea es un 403 y no un 401: el 401 le dice al
+    frontend que refresque el token y reintente.
+    """
+    if not await verify_password_async(
+        body.current_password, current_user.hashed_password
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Incorrect password",
+        )
+    new_hash = await hash_password_async(body.new_password)
+    await token_store.revocar_todas_las_sesiones(db, current_user)
+    current_user.hashed_password = new_hash
+    await db.commit()
 
 
 @router.get("/me", response_model=UserResponse)

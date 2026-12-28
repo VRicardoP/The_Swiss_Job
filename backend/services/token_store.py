@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import settings
 from core.security import create_access_token, create_refresh_token
 from models.refresh_token import RefreshToken
+from models.user import User
 
 # Cuántos canjes encadenados se siguen dentro de la gracia: uno por pestaña
 # rezagada, y `/auth/refresh` admite 10 por minuto. Más es otra cosa.
@@ -197,6 +198,11 @@ async def rotar(db: AsyncSession, user, payload: dict) -> tuple[str, str]:
     except (TypeError, ValueError):
         raise RefreshRechazado("refresh token ilegible")
 
+    # Usuario antes que token, el mismo orden que `revocar_todas_las_sesiones`:
+    # al revés, un corte total y este canje se interbloquearían.
+    await db.execute(
+        sa.select(User.id).where(User.id == user.id).with_for_update(read=True)
+    )
     fila = (
         await db.execute(
             sa.select(RefreshToken).where(RefreshToken.jti == jti).with_for_update()
@@ -239,12 +245,11 @@ async def revocar_familia(db: AsyncSession, family_id: uuid.UUID) -> int:
 async def revocar_todas_las_sesiones(db: AsyncSession, user) -> None:
     """Corte total: refrescos revocados Y access tokens invalidados.
 
-    Es lo que debe llamar un cambio de contraseña o una baja de cuenta. Hoy no
-    hay endpoint que haga ninguna de las dos cosas —por eso el corte se prueba
-    directamente—, pero el mecanismo tiene que existir ANTES que el endpoint:
-    añadirlo después significa que durante un tiempo cambiar la contraseña no
-    echaba a nadie, que es justo el agujero que T9 cierra.
+    Lo llama el cambio de contraseña. El bloqueo de la fila del usuario espera a
+    los canjes en vuelo: sin él, el token que uno de ellos estuviera emitiendo
+    sobreviviría al corte.
     """
+    await db.execute(sa.select(User.id).where(User.id == user.id).with_for_update())
     await db.execute(
         sa.update(RefreshToken)
         .where(

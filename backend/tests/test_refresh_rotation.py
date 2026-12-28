@@ -515,3 +515,98 @@ class TestVentanaDeGracia:
             .where(RefreshToken.revoked_at.is_(None))
         )
         assert vivos == 0
+
+
+class TestCambioDeContrasena:
+    NUEVA = "OtraP@ss2"
+
+    async def _cambiar(self, client, sesion, actual=CREDENCIAL["password"]):
+        return await client.post(
+            "/api/v1/auth/change-password",
+            headers={"Authorization": f"Bearer {sesion['access_token']}"},
+            json={"current_password": actual, "new_password": self.NUEVA},
+        )
+
+    async def _entrar(self, client, sesion, password):
+        r = await client.post(
+            "/api/v1/auth/login",
+            json={"email": sesion["user"]["email"], "password": password},
+        )
+        return r.status_code
+
+    async def test_cambia_la_contrasena_y_cierra_todas_las_sesiones(
+        self, client: AsyncClient
+    ):
+        sesion = await _alta(client)
+        otra = (
+            await client.post(
+                "/api/v1/auth/login",
+                json={
+                    "email": sesion["user"]["email"],
+                    "password": CREDENCIAL["password"],
+                },
+            )
+        ).json()
+
+        assert (await self._cambiar(client, sesion)).status_code == 204
+
+        for caida in (sesion, otra):
+            yo = await client.get(
+                "/api/v1/auth/me",
+                headers={"Authorization": f"Bearer {caida['access_token']}"},
+            )
+            canje = await client.post(
+                "/api/v1/auth/refresh", json={"refresh_token": caida["refresh_token"]}
+            )
+            assert (yo.status_code, canje.status_code) == (401, 401)
+
+        assert await self._entrar(client, sesion, CREDENCIAL["password"]) == 401
+        assert await self._entrar(client, sesion, self.NUEVA) == 200
+
+    async def test_con_la_actual_equivocada_no_cambia_nada(self, client: AsyncClient):
+        sesion = await _alta(client)
+        r = await self._cambiar(client, sesion, actual="no-es-esta")
+        assert r.status_code == 403
+        yo = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {sesion['access_token']}"},
+        )
+        assert yo.status_code == 200
+        assert await self._entrar(client, sesion, CREDENCIAL["password"]) == 200
+
+    async def test_el_corte_alcanza_a_un_canje_en_vuelo(self, client: AsyncClient):
+        """Un canje que aún no ha confirmado no puede dejar vivo su sucesor."""
+        import asyncio
+
+        from core.security import decode_token_payload
+        from models.refresh_token import RefreshToken
+        from models.user import User
+        from services import token_store
+        from tests.conftest import TestSessionLocal
+
+        sesion = await _alta(client)
+        uid = uuid.UUID(sesion["user"]["id"])
+        payload = decode_token_payload(sesion["refresh_token"], expected_type="refresh")
+
+        async def cortar():
+            async with TestSessionLocal() as db:
+                user = await db.get(User, uid)
+                await token_store.revocar_todas_las_sesiones(db, user)
+                await db.commit()
+
+        async with TestSessionLocal() as db:
+            user = await db.get(User, uid)
+            await token_store.rotar(db, user, payload)
+            await db.flush()
+            corte = asyncio.create_task(cortar())
+            await asyncio.sleep(0.3)
+            await db.commit()
+        await corte
+
+        async with TestSessionLocal() as db:
+            vivos = await db.scalar(
+                sa.select(sa.func.count())
+                .select_from(RefreshToken)
+                .where(RefreshToken.revoked_at.is_(None))
+            )
+        assert vivos == 0
