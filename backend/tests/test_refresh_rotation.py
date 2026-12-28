@@ -440,3 +440,78 @@ class TestVentanaDeGracia:
             )
         ).scalar()
         assert vivos == 1, f"debería quedar exactamente uno vivo, hay {vivos}"
+
+    async def test_TRES_pestanas_con_el_mismo_refresh_sobreviven(
+        self, client: AsyncClient
+    ):
+        """R-17: la tercera encuentra canjeado también al sucesor directo."""
+        rt = (await _alta(client))["refresh_token"]
+        respuestas = [
+            await client.post("/api/v1/auth/refresh", json={"refresh_token": rt})
+            for _ in range(3)
+        ]
+        assert [r.status_code for r in respuestas] == [200, 200, 200]
+
+        siguiente = await client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": respuestas[-1].json()["refresh_token"]},
+        )
+        assert siguiente.status_code == 200
+
+    async def test_con_tres_pestanas_FUERA_de_la_ventana_cae_la_familia(
+        self, client: AsyncClient, db_session
+    ):
+        """Seguir la cadena no relaja la señal de robo: pasada la ventana del
+        token PRESENTADO da igual que la punta esté sana."""
+        from datetime import timedelta
+
+        from config import settings
+        from core.security import decode_token_payload
+        from models.refresh_token import RefreshToken
+
+        rt = (await _alta(client))["refresh_token"]
+        for _ in range(3):
+            ultima = await client.post(
+                "/api/v1/auth/refresh", json={"refresh_token": rt}
+            )
+        jti = uuid.UUID(decode_token_payload(rt, expected_type="refresh")["jti"])
+        await db_session.execute(
+            sa.update(RefreshToken)
+            .where(RefreshToken.jti == jti)
+            .values(
+                revoked_at=RefreshToken.revoked_at
+                - timedelta(seconds=settings.REFRESH_GRACE_SECONDS + 1)
+            )
+        )
+        await db_session.commit()
+
+        for token in (rt, ultima.json()["refresh_token"]):
+            r = await client.post("/api/v1/auth/refresh", json={"refresh_token": token})
+            assert r.status_code == 401
+
+    async def test_en_gracia_con_la_punta_caducada_se_revoca_SU_familia(
+        self, client: AsyncClient, db_session
+    ):
+        """La gracia no perdona una punta muerta: el corte alcanza a la familia
+        de la fila presentada (iba contra el id del USUARIO)."""
+        from datetime import datetime, timedelta, timezone
+
+        from models.refresh_token import RefreshToken
+
+        rt = (await _alta(client))["refresh_token"]
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": rt})
+        await db_session.execute(
+            sa.update(RefreshToken)
+            .where(RefreshToken.revoked_at.is_(None))
+            .values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+        )
+        await db_session.commit()
+
+        r = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt})
+        assert r.status_code == 401
+        vivos = await db_session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RefreshToken)
+            .where(RefreshToken.revoked_at.is_(None))
+        )
+        assert vivos == 0

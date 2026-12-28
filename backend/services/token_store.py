@@ -30,6 +30,10 @@ from config import settings
 from core.security import create_access_token, create_refresh_token
 from models.refresh_token import RefreshToken
 
+# Cuántos canjes encadenados se siguen dentro de la gracia: uno por pestaña
+# rezagada, y `/auth/refresh` admite 10 por minuto. Más es otra cosa.
+_MAX_ESLABONES_GRACIA = 10
+
 
 class RefreshRechazado(Exception):
     """El refresh presentado no puede canjearse. `familia_revocada` distingue
@@ -66,18 +70,19 @@ async def emitir_sesion(db: AsyncSession, user) -> tuple[str, str]:
     return create_access_token(user.id, user.token_version or 0), refresh
 
 
-async def _en_ventana_de_gracia(db: AsyncSession, fila, ahora: datetime) -> bool:
-    """¿Este re-canje es la carrera normal entre pestañas, y no un robo?
+def _en_ventana_de_gracia(fila, ahora: datetime) -> bool:
+    """¿Puede ser este re-canje la carrera normal entre pestañas, y no un robo?
 
     A-12. El canje único es correcto frente a carreras, pero ESA es justamente
     la señal que revoca la familia, y el frontend no la acompaña: serializa los
     refresh con una promesa compartida POR PESTAÑA, mientras el token vive en
-    `localStorage`, que es compartido. Dos pestañas con el access caducado
-    refrescan en paralelo con el MISMO token: una gana, la otra presenta uno ya
-    canjeado y caen las dos. Y lo peor no es el deslogueo: es que **envenena la
+    `localStorage`, que es compartido. Varias pestañas con el access caducado
+    refrescan en paralelo con el MISMO token: una gana, las demás presentan uno
+    ya canjeado y caen todas. Y lo peor no es el deslogueo: es que **envenena la
     señal** — el log de robo deja de significar robo.
 
-    Tres condiciones, y las tres hacen falta:
+    Dos condiciones, más una tercera que comprueba `_continuar_cadena` (que la
+    PUNTA de la cadena siga sana):
 
     1. `replaced_by` no es nulo. Es el discriminador que separa «se rotó» de
        «se revocó»: un logout o una caída de familia dejan `revoked_at` puesto y
@@ -86,9 +91,6 @@ async def _en_ventana_de_gracia(db: AsyncSession, fila, ahora: datetime) -> bool
     2. El canje fue hace menos de `REFRESH_GRACE_SECONDS`. Fuera de la ventana
        un token reaparecido sigue siendo la única señal de robo que ve un
        servidor sin estado, y se trata como tal.
-    3. El sucesor sigue SANO: existe, no está revocado y no ha caducado. Si la
-       punta de la cadena ya murió, la familia está en un estado que la gracia
-       no debe perdonar.
 
     Lo que esto concede a un atacante, dicho explícitamente: con un refresh
     robado puede obtener sesión durante los segundos de la ventana sin disparar
@@ -97,63 +99,70 @@ async def _en_ventana_de_gracia(db: AsyncSession, fila, ahora: datetime) -> bool
     el comportamiento estricto. A cambio, la señal de robo vuelve a significar
     robo, que es lo que la hace útil.
     """
-    if fila.replaced_by is None or settings.REFRESH_GRACE_SECONDS <= 0:
+    if fila.replaced_by is None or fila.revoked_at is None:
         return False
-    if fila.revoked_at is None:
+    if settings.REFRESH_GRACE_SECONDS <= 0:
         return False
     canjeado_hace = (ahora - fila.revoked_at).total_seconds()
-    if canjeado_hace > settings.REFRESH_GRACE_SECONDS:
-        return False
+    return canjeado_hace <= settings.REFRESH_GRACE_SECONDS
 
-    sucesor = (
-        await db.execute(
-            sa.select(RefreshToken).where(RefreshToken.jti == fila.replaced_by)
-        )
-    ).scalar_one_or_none()
-    return (
-        sucesor is not None
-        and sucesor.revoked_at is None
-        and sucesor.expires_at > ahora
-    )
+
+async def _punta_de_la_cadena(db: AsyncSession, fila) -> RefreshToken | None:
+    """Sigue `replaced_by` desde `fila` hasta el último eslabón.
+
+    R-17: mirar sólo el sucesor DIRECTO cubría una pestaña rezagada; la tercera
+    encontraba ese sucesor ya canjeado por la segunda y tumbaba la familia.
+
+    Cada eslabón se lee con `FOR UPDATE`, siempre en el orden de la cadena: si
+    otro lo está canjeando se espera a que acabe, y se ve su sucesor.
+    """
+    for _ in range(_MAX_ESLABONES_GRACIA):
+        fila = (
+            await db.execute(
+                sa.select(RefreshToken)
+                .where(RefreshToken.jti == fila.replaced_by)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if fila is None or fila.replaced_by is None:
+            return fila
+    return None
 
 
 async def _continuar_cadena(
-    db: AsyncSession, user, jti_punta: uuid.UUID, ahora: datetime
+    db: AsyncSession, user, fila, ahora: datetime
 ) -> tuple[str, str]:
-    """Emite el siguiente eslabón desde la PUNTA de la cadena.
+    """Emite el siguiente eslabón desde la PUNTA de la cadena de `fila`.
 
     Se continúa la cadena en vez de emitir un hermano porque eso conserva el
     invariante que hace útil la detección de robo: a lo sumo un refresh vivo por
     familia. Un hermano dejaría dos tokens válidos a la vez, que es exactamente
     el estado que el detector persigue.
 
-    La punta se relee con `FOR UPDATE` —no se reusa la fila ya leída— porque
-    entre la comprobación de la gracia y esta escritura puede haberla canjeado
-    otro. Si al bloquearla ya no está sana, se cae al camino estricto.
+    Si la punta no está sana (revocada, caducada o ausente), la familia está en
+    un estado que la gracia no debe perdonar: se cae al camino estricto.
     """
-    punta = (
-        await db.execute(
-            sa.select(RefreshToken)
-            .where(RefreshToken.jti == jti_punta)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
+    punta = await _punta_de_la_cadena(db, fila)
     if punta is None or punta.revoked_at is not None or punta.expires_at <= ahora:
-        await revocar_familia(db, punta.family_id if punta else user.id)
+        await revocar_familia(db, fila.family_id)
         raise RefreshRechazado(
             "refresh token reutilizado: sesión revocada", familia_revocada=True
         )
+    return _canjear(db, user, punta, ahora)
 
+
+def _canjear(db: AsyncSession, user, fila, ahora: datetime) -> tuple[str, str]:
+    """Marca `fila` como canjeada y emite el siguiente token de su familia."""
     nuevo_refresh, nuevo_jti, _ = create_refresh_token(
-        user.id, family_id=punta.family_id
+        user.id, family_id=fila.family_id
     )
-    punta.replaced_by = nuevo_jti
-    punta.revoked_at = ahora
+    fila.replaced_by = nuevo_jti
+    fila.revoked_at = ahora
     db.add(
         RefreshToken(
             jti=nuevo_jti,
             user_id=user.id,
-            family_id=punta.family_id,
+            family_id=fila.family_id,
             expires_at=_caducidad(),
         )
     )
@@ -172,7 +181,7 @@ async def rotar(db: AsyncSession, user, payload: dict) -> tuple[str, str]:
       que uno de esos tokens se podía presentar cuantas veces se quisiera hasta
       su `exp`, acuñando familia nueva cada vez, y ni `logout` ni
       `revocar_familia` lo alcanzaban porque no tenía fila.
-    - token ya canjeado DENTRO de la ventana de gracia y con el sucesor sano:
+    - token ya canjeado DENTRO de la ventana de gracia y con la punta sana:
       se continúa la cadena sin revocar nada. Es la carrera normal entre
       pestañas (A-12), no un robo.
     - token desconocido, revocado, o canjeado FUERA de la gracia:
@@ -201,31 +210,17 @@ async def rotar(db: AsyncSession, user, payload: dict) -> tuple[str, str]:
 
     ahora = datetime.now(timezone.utc)
     if fila.replaced_by is not None or fila.revoked_at is not None:
-        if await _en_ventana_de_gracia(db, fila, ahora):
+        if _en_ventana_de_gracia(fila, ahora):
             # Carrera normal entre pestañas, no robo: se continúa la cadena
             # desde su PUNTA en vez de revocar. Ver `_en_ventana_de_gracia`.
-            return await _continuar_cadena(db, user, fila.replaced_by, ahora)
+            return await _continuar_cadena(db, user, fila, ahora)
         await revocar_familia(db, fila.family_id)
         raise RefreshRechazado(
             "refresh token reutilizado: sesión revocada", familia_revocada=True
         )
     if fila.expires_at <= ahora:
         raise RefreshRechazado("refresh token caducado")
-
-    nuevo_refresh, nuevo_jti, _ = create_refresh_token(
-        user.id, family_id=fila.family_id
-    )
-    fila.replaced_by = nuevo_jti
-    fila.revoked_at = ahora
-    db.add(
-        RefreshToken(
-            jti=nuevo_jti,
-            user_id=user.id,
-            family_id=fila.family_id,
-            expires_at=_caducidad(),
-        )
-    )
-    return create_access_token(user.id, user.token_version or 0), nuevo_refresh
+    return _canjear(db, user, fila, ahora)
 
 
 async def revocar_familia(db: AsyncSession, family_id: uuid.UUID) -> int:
