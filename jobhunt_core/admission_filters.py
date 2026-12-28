@@ -40,6 +40,10 @@ SCHOOL_SOURCE_PREFIX = "swiss_schools_"
 # bloqueos, como el cierre D7 de `archive.py`.
 APPLY_BATCH = 2000
 PREVIEW_SAMPLES = 20
+# Tope de lo que una declaración puede retirar, como proporción de las activas:
+# un patrón demasiado amplio es casi siempre un error al escribirlo. Referencia
+# del 2026-12-28: las cinco reglas vigentes suman el 3,5 %.
+MAX_ARCHIVE_SHARE = 0.10
 
 
 def title_matches(title: str | None, patterns: list[str]) -> bool:
@@ -166,8 +170,39 @@ async def preview(session, pattern: str) -> dict:
     }
 
 
-async def declare(session, patterns: list[str]) -> dict:
+async def added_impact(session, patterns: list[str]) -> tuple[int, int]:
+    """(vacantes que retirarían los patrones NUEVOS, vacantes activas).
+
+    Los ya declarados no cuentan: lo suyo está archivado, y sumarlos impediría
+    quitar uno de una lista que ya pasó el tope.
+    """
+    current = {p.lower() for p in await load_patterns(session)}
+    new = [p.strip() for p in patterns if p.strip().lower() not in current]
+    if not new:
+        return 0, 0
+    match = (
+        "EXISTS (SELECT 1 FROM unnest(CAST(:patterns AS text[])) AS n(pattern) WHERE "
+        + _ilike("o.content->>'title'", "n.pattern")
+        + ")"
+    )
+    row = (
+        await session.execute(
+            sa.text(
+                "SELECT (SELECT count(*) "
+                + _ELIGIBLE.format(match=match)
+                + f"AND NOT {user_state_sql('v.id')}) AS would_archive, "
+                "(SELECT count(*) FROM vacancies a "
+                " WHERE a.archived_at IS NULL AND a.merged_into IS NULL) AS active"
+            ),
+            {"patterns": new},
+        )
+    ).one()
+    return int(row.would_archive), int(row.active)
+
+
+async def declare(session, patterns: list[str], profile_id=None) -> dict:
     """La lista entera, como `PUT …/exclusions`: añade y quita en bloque.
+    `profile_id` queda como autor de los que añade.
 
     El llamador hace commit y encola `archive_filtered`/`restore_unfiltered`.
     Lo archivado por un filtro quitado NO se restaura aquí: va por lotes en
@@ -192,10 +227,10 @@ async def declare(session, patterns: list[str]) -> dict:
     for pattern in added:
         await session.execute(
             sa.text(
-                "INSERT INTO admission_filters (kind, pattern) "
-                "VALUES ('title_contains', :p)"
+                "INSERT INTO admission_filters (kind, pattern, declared_by) "
+                "VALUES ('title_contains', :p, :by)"
             ),
-            {"p": pattern},
+            {"p": pattern, "by": profile_id},
         )
     return {"added": len(added), "removed": len(removed)}
 

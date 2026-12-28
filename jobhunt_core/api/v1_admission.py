@@ -4,12 +4,20 @@ La lista es GLOBAL: la comparten todos los perfiles de todos los consumidores,
 porque actúa sobre el corpus común. Escribirla exige `profiles:write`.
 """
 
+import uuid
+
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from jobhunt_core import admission_filters
-from jobhunt_core.api.deps import Principal, get_session, require_scope
+from jobhunt_core.api.deps import (
+    ApiError,
+    Principal,
+    error_404,
+    get_session,
+    require_scope,
+)
 
 router = APIRouter(prefix="/v1")
 
@@ -35,6 +43,8 @@ class PreviewIn(BaseModel):
 class FiltersIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     patterns: list[str] = Field(max_length=admission_filters.MAX_FILTERS)
+    # Quién declara. Opcional: un consumidor que aún no lo manda sigue valiendo.
+    profile_id: uuid.UUID | None = None
 
     @field_validator("patterns")
     @classmethod
@@ -67,6 +77,31 @@ async def preview_admission_filter(
     return await admission_filters.preview(session, body.pattern)
 
 
+async def _check_author(session, profile_id, consumer_id) -> None:
+    """El autor tiene que ser del consumidor; 404 para no confirmar ajenos."""
+    owner = await session.scalar(
+        sa.text("SELECT consumer_id FROM profiles WHERE id = :pid"),
+        {"pid": profile_id},
+    )
+    if owner is None or owner != consumer_id:
+        raise error_404("perfil")
+
+
+async def _check_share(session, patterns: list[str]) -> None:
+    """422 si los patrones nuevos retirarían demasiado corpus de una vez."""
+    hits, active = await admission_filters.added_impact(session, patterns)
+    limit = admission_filters.MAX_ARCHIVE_SHARE
+    if hits > active * limit:
+        raise ApiError(
+            422,
+            "filter_too_broad",
+            f"los filtros nuevos retirarían {hits} de las {active} ofertas activas "
+            f"({hits / active:.0%}); el máximo por cambio es el {limit:.0%}. "
+            "Usa un patrón más concreto",
+            {"would_archive": hits, "active": active},
+        )
+
+
 @router.put("/admission-filters")
 async def put_admission_filters(
     body: FiltersIn,
@@ -82,7 +117,11 @@ async def put_admission_filters(
             "SELECT pg_advisory_xact_lock(hashtextextended('admission_filters', 0))"
         )
     )
-    changes = await admission_filters.declare(session, body.patterns)
+    if body.profile_id is not None:
+        await _check_author(session, body.profile_id, principal.consumer_id)
+    await session.execute(sa.text("SET LOCAL statement_timeout='30s'"))
+    await _check_share(session, body.patterns)
+    changes = await admission_filters.declare(session, body.patterns, body.profile_id)
     await session.commit()
     # SIEMPRE, también sin cambios (R-10): la tarea es idempotente y repetir el
     # PUT es la única forma de recuperar un encolado perdido o agotado.

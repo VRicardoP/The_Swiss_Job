@@ -8,6 +8,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
+from jobhunt_core import admission_filters
 from jobhunt_core.config import settings
 from jobhunt_core.harvest.admission import filter_listings
 from jobhunt_core.harvest.providers import native_isp_workday
@@ -42,6 +43,9 @@ def enabled(monkeypatch, db):  # noqa: F811  (la fixture, no una redefinición)
     """Ajuste encendido, encolado capturado y la lista GLOBAL vaciada al salir."""
     factory, _ = db
     monkeypatch.setattr(settings, "CORE_ADMISSION_FILTERS_ENABLED", True)
+    # Con cinco vacantes en la base, retirar una ya es el 20 %. El tope tiene
+    # su propio test.
+    monkeypatch.setattr(admission_filters, "MAX_ARCHIVE_SHARE", 1.0)
     queued = []
     monkeypatch.setattr(
         task.apply_filters_task, "apply_async", lambda *a, **k: queued.append(1)
@@ -54,13 +58,13 @@ def apply(factory):
     return asyncio.run(task._apply_impl(session_factory=factory))
 
 
-def put(factory, token, patterns):
+def put(factory, token, patterns, **extra):
     return api._api(
         factory,
         "/v1/admission-filters",
         token=token,
         method="PUT",
-        json_body={"patterns": patterns},
+        json_body={"patterns": patterns, **extra},
     )
 
 
@@ -384,3 +388,52 @@ def test_restored_vacancy_survives_the_absence_sweep(db, enabled):  # noqa: F811
     assert asyncio.run(sweep())["cerradas_desaparecidas"] == 0
     assert vacancy(factory, vacs[title])["archived_at"] is None
     assert vacancy(factory, vacs[title])["active"] == 1
+
+
+def test_put_rejects_new_patterns_that_archive_too_much(db, enabled, monkeypatch):  # noqa: F811
+    """El tope cuenta sólo lo que AÑADEN los patrones nuevos: una lista que ya
+    está por encima se puede seguir recortando."""
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    api._seed_matches(
+        factory, created, titles=(f"{tok} aaaa", f"{tok} bbbb", "one", "two")
+    )
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    active = sql(
+        factory,
+        "SELECT count(*) AS n FROM vacancies "
+        "WHERE archived_at IS NULL AND merged_into IS NULL",
+    )[0]["n"]
+    # Cabe una de las dos, no las dos.
+    monkeypatch.setattr(admission_filters, "MAX_ARCHIVE_SHARE", 1.5 / active)
+
+    refused = put(factory, token, [f"{tok} aaaa", f"{tok} bbbb"])
+    assert refused.status_code == 422
+    body = refused.json()
+    assert body["code"] == "filter_too_broad"
+    assert body["details"] == {"would_archive": 2, "active": active}
+    assert enabled == [] and sql(factory, "SELECT 1 FROM admission_filters") == []
+
+    assert put(factory, token, [f"{tok} aaaa"]).status_code == 200
+    # El primero ya está declarado: sólo suma el nuevo.
+    assert put(factory, token, [f"{tok} aaaa", f"{tok} bbbb"]).status_code == 200
+    monkeypatch.setattr(admission_filters, "MAX_ARCHIVE_SHARE", 0.0)
+    assert put(factory, token, [f"{tok} bbbb"]).json()["removed"] == 1
+
+
+def test_put_records_the_declaring_profile_when_sent(db, enabled):  # noqa: F811
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    own, vacs, _ = api._seed_matches(factory, created, titles=("one",))
+    _, _, token = api._issue(factory, created, "tenant-match", WRITE)
+    _, _, stranger = api._issue(factory, created, "tenant-other", WRITE)
+
+    assert put(factory, stranger, [tok], profile_id=str(own)).status_code == 404
+    assert put(factory, token, [f"{tok} anon"]).status_code == 200
+    both = put(factory, token, [f"{tok} anon", f"{tok} mine"], profile_id=str(own))
+    assert both.status_code == 200
+    rows = sql(factory, "SELECT pattern, declared_by FROM admission_filters")
+    assert {r["pattern"]: r["declared_by"] for r in rows} == {
+        f"{tok} anon": None,
+        f"{tok} mine": own,
+    }
