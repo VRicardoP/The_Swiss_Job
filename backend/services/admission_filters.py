@@ -1,9 +1,9 @@
 """Cliente de los filtros de admisión compartidos del core (#106-#107).
 
 La lista es GLOBAL: la comparten todos los perfiles, también los de Portfolio,
-y retira ofertas para todos. Por eso sólo la escribe un usuario con vínculo a
-un perfil del core, que es un alta de operador (`jobhunt_profile_map`): una
-cuenta recién registrada no puede tocarla.
+y retira ofertas para todos. Por eso leerla, previsualizar un patrón y
+declararla exigen vínculo a un perfil del core, que es un alta de operador
+(`jobhunt_profile_map`): una cuenta sin él no llega a ninguna de las tres.
 """
 
 import httpx
@@ -31,9 +31,9 @@ class CoreAdmissionFilters:
                 response = await client.request(method, path, **kwargs)
         except httpx.HTTPError as exc:
             raise CoreUnavailableError("core inaccesible para filtros") from exc
-        if response.status_code == 400:
-            # El core rechaza el patrón (corto, demasiados): es un error del
-            # usuario y se le cuenta tal cual.
+        if response.status_code in (400, 422):
+            # El core rechaza lo pedido (patrón corto, demasiados, retiraría
+            # demasiadas ofertas): es un error del usuario y se le cuenta tal cual.
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=response.json().get("message", "patrón no válido"),
@@ -51,10 +51,12 @@ class CoreAdmissionFilters:
                 detail="Shared filters require an enrolled profile",
             )
 
-    async def current(self):
+    async def current(self, user_id):
+        await self.require_operator_link(user_id)
         return await self._request("GET", "/admission-filters")
 
-    async def preview(self, pattern: str):
+    async def preview(self, user_id, pattern: str):
+        await self.require_operator_link(user_id)
         return await self._request(
             "POST", "/admission-filters/preview", json={"pattern": pattern}
         )

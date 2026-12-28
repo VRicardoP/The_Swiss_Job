@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config import settings
 from core.rate_limit import limiter
 from core.security import (
     decode_token_payload,
@@ -22,6 +23,7 @@ from services import token_store
 from models.user_profile import UserProfile
 from schemas.auth import (
     AuthResponse,
+    RegistrationStatus,
     TokenRefresh,
     UserLogin,
     UserRegister,
@@ -36,6 +38,12 @@ _HASH_SENUELO = hash_password(uuid.uuid4().hex)
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
+@router.get("/registration", response_model=RegistrationStatus)
+async def registration_status():
+    """Público: el frontend decide con esto si ofrece el alta."""
+    return RegistrationStatus(enabled=settings.REGISTRATION_ENABLED)
+
+
 @router.post(
     "/register",
     response_model=AuthResponse,
@@ -45,6 +53,12 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 async def register(
     request: Request, body: UserRegister, db: AsyncSession = Depends(get_db)
 ):
+    if not settings.REGISTRATION_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registration is disabled",
+        )
+
     existing = await db.execute(select(User).where(User.email == body.email))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(

@@ -15,6 +15,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from config import settings
+from core.rate_limit import limiter
 from core.security import get_current_user
 from database import get_db
 from models.job import Job
@@ -203,6 +204,7 @@ async def _store_generated(db, body, user_id, inputs, content):
 @router.post(
     "/generate", response_model=GeneratedDocumentResponse | DocumentOperationResponse
 )
+@limiter.limit("3/minute")
 async def generate_document(
     request: Request,
     body: GenerateDocumentRequest,

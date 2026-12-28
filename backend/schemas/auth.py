@@ -17,6 +17,10 @@ class UserRegister(BaseModel):
         return v
 
 
+class RegistrationStatus(BaseModel):
+    enabled: bool
+
+
 class UserLogin(BaseModel):
     email: EmailStr
     password: str

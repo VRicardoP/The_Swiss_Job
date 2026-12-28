@@ -7,7 +7,7 @@ the school preference and generated-document capabilities.
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, select
 from starlette.concurrency import run_in_threadpool
 
@@ -15,6 +15,7 @@ from services.profile_defaults import DEFAULT_WEIGHTS
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
+from core.rate_limit import limiter
 from core.security import get_current_user, verify_password_async
 from database import get_db
 from models.user import User
@@ -167,7 +168,9 @@ async def update_profile(
 
 
 @router.post("/cv", response_model=CVUploadResponse)
+@limiter.limit("3/minute")
 async def upload_cv(
+    request: Request,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

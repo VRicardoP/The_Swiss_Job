@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     # el arranque muere si la contraseña de la base es de dev o una plantilla.
     # NO aparece en .env.prod.example a propósito.
     ALLOW_DEV_CREDENTIALS: bool = False
+    # Las altas son de operador: el registro público queda cerrado salvo que se
+    # abra a propósito. Varias cotas (parseo del CV en proceso, catálogo tras
+    # sesión, cuota de IA compartida) cuentan con que siga así.
+    REGISTRATION_ENABLED: bool = False
     APP_NAME: str = "SwissJobHunter"
 
     # Nivel de logging de la app (root). La app no fijaba nivel → los loggers

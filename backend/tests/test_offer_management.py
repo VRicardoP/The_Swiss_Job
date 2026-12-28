@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from services.admission_filters import CoreAdmissionFilters
 from services.matching import core_client
 from services.matching.feedback import CoreFeedback
+from tests.conftest import random_email
 from tests.seeds import seeded  # noqa: F401
 from tests.test_feed_version_cache import _Cliente, _matching, _paginas
 
@@ -223,6 +224,43 @@ async def test_core_rejection_of_a_pattern_reaches_the_user(seeded, db_session):
 
     filters = CoreAdmissionFilters(db_session, client_factory=mock_factory(handler))
     with pytest.raises(HTTPException) as rejected:
-        await filters.preview("dev")
+        await filters.preview(user_id, "dev")
     assert rejected.value.status_code == 422
     assert rejected.value.detail == "patrón corto"
+
+
+async def test_filters_and_preview_need_an_enrolled_profile(client):
+    """Una cuenta sin vínculo no lee la lista global ni consulta el corpus."""
+    alta = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": random_email(),
+            "password": "SecureP@ss1",
+            "gdpr_consent": True,
+        },
+    )
+    headers = {"Authorization": f"Bearer {alta.json()['access_token']}"}
+    base = "/api/v1/admission-filters"
+
+    listed = await client.get(base, headers=headers)
+    previewed = await client.post(
+        f"{base}/preview", headers=headers, json={"pattern": "assistant"}
+    )
+    assert (listed.status_code, previewed.status_code) == (403, 403)
+
+
+async def test_core_cap_on_the_list_reaches_the_user(seeded, db_session):  # noqa: F811
+    """El 422 del core al declarar (tope de ofertas retiradas) no es un 5xx."""
+    user_id, _, _ = seeded
+
+    def handler(request):
+        return httpx.Response(
+            422,
+            json={"code": "too_broad", "message": "retiraría el 40 %", "details": {}},
+        )
+
+    filters = CoreAdmissionFilters(db_session, client_factory=mock_factory(handler))
+    with pytest.raises(HTTPException) as rejected:
+        await filters.declare(user_id, ["assistant"])
+    assert rejected.value.status_code == 422
+    assert rejected.value.detail == "retiraría el 40 %"
