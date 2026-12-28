@@ -53,6 +53,48 @@ describe("SharedFilterPreview", () => {
     expect(api.declare).toHaveBeenCalledWith(["praktikum", "sales assistant"]);
   });
 
+  it("sin la lista vigente no deja declarar nada (R-25)", async () => {
+    // Declarar sobre una lista desconocida la dejaría en un solo patrón: el
+    // servidor retiraría todos los demás, para todos los perfiles.
+    api.list.mockRejectedValue(new Error("offline"));
+    view = await mount("sales assistant");
+    await waitFor(() => view.container.textContent.includes("Would remove"));
+    await waitFor(() => view.container.textContent.includes("offline"));
+
+    const add = buttonByText(view.container, "Add shared filter");
+    expect(add.disabled).toBe(true);
+    await click(add);
+    expect(api.declare).not.toHaveBeenCalled();
+  });
+
+  it("declara sobre la lista del servidor, no sobre la copia en caché (R-25)", async () => {
+    view = await mount("sales assistant");
+    const add = () => buttonByText(view.container, "Add shared filter");
+    await waitFor(() => add() && !add().disabled);
+    // Otro usuario añade un filtro mientras esta pantalla sigue abierta.
+    api.list.mockResolvedValue({
+      filters: [
+        { id: "1", pattern: "praktikum" },
+        { id: "2", pattern: "kellner" },
+      ],
+    });
+
+    await click(add());
+    await waitFor(() => api.declare.mock.calls.length > 0);
+    expect(api.declare).toHaveBeenCalledWith(["praktikum", "kellner", "sales assistant"]);
+  });
+
+  it("si la relectura falla al confirmar, avisa y no declara (R-25)", async () => {
+    view = await mount("sales assistant");
+    const add = () => buttonByText(view.container, "Add shared filter");
+    await waitFor(() => add() && !add().disabled);
+    api.list.mockRejectedValue(new Error("offline"));
+
+    await click(add());
+    await waitFor(() => view.container.textContent.includes("Could not save"));
+    expect(api.declare).not.toHaveBeenCalled();
+  });
+
   it("rechaza un patrón corto sin preguntar al servidor", async () => {
     view = await mount("dev");
     expect(view.container.querySelector('[role="alert"]').textContent).toContain(
