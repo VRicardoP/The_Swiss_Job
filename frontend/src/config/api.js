@@ -1,5 +1,4 @@
 import useAuthStore from "../stores/authStore";
-import { vaciarEstadoDeSesion } from "./sessionTeardown";
 
 const BASE = "/api/v1";
 
@@ -111,15 +110,8 @@ async function renovarSesion() {
     return true;
   } catch (err) {
     if (err.sessionEnded) {
-      // A-28: este camino borraba los tokens y dejaba la caché DENTRO. Los
-      // matches, el perfil, los guardados, las notificaciones y los borradores
-      // de la cuenta que acababa de salir seguían ahí con su staleTime de 2
-      // min, y en una webapp multiusuario la siguiente cuenta en el mismo
-      // navegador los veía. `useLogout` sí la vaciaba, y su comentario promete
-      // que «nada de la sesión que acaba sobrevive a su cierre»: ahora la
-      // promesa vale para los DOS caminos.
+      // A-28: el propio `logout` del store vacía la caché de la cuenta que sale.
       useAuthStore.getState().logout();
-      vaciarEstadoDeSesion();
     }
     return false;
   }

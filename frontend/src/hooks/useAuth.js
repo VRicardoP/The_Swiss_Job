@@ -96,10 +96,12 @@ export function useLogin() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const setHydrated = useAuthStore((s) => s.setHydrated);
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
   return useMutation({
     mutationFn: ({ email, password }) => authApi.login(email, password),
     onSuccess: (data) => {
+      qc.clear(); // R-28: nada de la cuenta anterior llega a la que entra
       setAuth(data.access_token, data.refresh_token, data.user);
       setHydrated(true);
       navigate("/profile");
@@ -111,11 +113,13 @@ export function useRegister() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const setHydrated = useAuthStore((s) => s.setHydrated);
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
   return useMutation({
     mutationFn: ({ email, password, gdpr_consent }) =>
       authApi.register(email, password, gdpr_consent),
     onSuccess: (data) => {
+      qc.clear(); // R-28: nada de la cuenta anterior llega a la que entra
       setAuth(data.access_token, data.refresh_token, data.user);
       setHydrated(true);
       navigate("/profile");

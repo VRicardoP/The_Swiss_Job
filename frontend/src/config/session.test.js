@@ -388,7 +388,7 @@ describe("el cierre INVOLUNTARIO también vacía la caché (A-28)", () => {
   // visibles para la siguiente cuenta en el mismo navegador durante su
   // staleTime de 2 min.
   //
-  // Control negativo: quitando `queryClient.clear()` de `renovarSesion`, este
+  // Control negativo: quitando `vaciarEstadoDeSesion()` del `logout` del store, este
   // caso encuentra el dato de la cuenta anterior todavía en la caché.
 
   it("un refresh rechazado con 401 deja la caché VACÍA", async () => {
@@ -429,6 +429,54 @@ describe("el cierre INVOLUNTARIO también vacía la caché (A-28)", () => {
 
     expect(useAuthStore.getState().token).toBe("viejo");
     expect(vaciados).toEqual([]);
+  });
+});
+
+describe("cambio de CUENTA desde otra pestaña (R-28)", () => {
+  // El evento `storage` sólo rehidrataba los tokens: si A salía en una pestaña
+  // y B entraba en otra, la caché de A seguía en pantalla y «Save» escribía el
+  // perfil de A sobre el de B.
+  const jwt = (sub, jti) =>
+    `x.${btoa(JSON.stringify({ sub, jti })).replace(/=+$/, "")}.y`;
+
+  function cambioDesdeOtraPestana(token) {
+    const vaciados = [];
+    registrarVaciadoDeSesion(() => vaciados.push("vaciado"));
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => (k === "swissjob_token" ? token : token && "rt-2"),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    manejarCambioDeAlmacen({ key: "swissjob_token" });
+    return vaciados;
+  }
+
+  it("entra otra cuenta: caché vacía y sin usuario", () => {
+    sesion(jwt("a", 1));
+    expect(cambioDesdeOtraPestana(jwt("b", 1))).toEqual(["vaciado"]);
+    expect(useAuthStore.getState().token).toBe(jwt("b", 1));
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it("la otra pestaña cierra sesión: caché vacía y sin usuario", () => {
+    sesion(jwt("a", 1));
+    expect(cambioDesdeOtraPestana(null)).toEqual(["vaciado"]);
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it("la MISMA cuenta que sólo rotó sus tokens conserva la caché", () => {
+    sesion(jwt("a", 1));
+    expect(cambioDesdeOtraPestana(jwt("a", 2))).toEqual([]);
+    expect(useAuthStore.getState().token).toBe(jwt("a", 2));
+    expect(useAuthStore.getState().user).toEqual({ id: "u1" });
+  });
+
+  it("todo cierre local pasa por el mismo vaciado (403 de /auth/me incluido)", () => {
+    sesion(jwt("a", 1));
+    const vaciados = [];
+    registrarVaciadoDeSesion(() => vaciados.push("vaciado"));
+    resolverErrorDeSesion(403, useAuthStore.getState());
+    expect(vaciados).toEqual(["vaciado"]);
   });
 });
 
