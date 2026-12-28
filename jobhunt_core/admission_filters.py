@@ -260,6 +260,10 @@ async def restore_unfiltered(session, batch: int = APPLY_BATCH) -> int:
     Reabre las encarnaciones que cerró ese archivado (las de `ended_at`
     igual a su `archived_at`), salvo que su slot tenga ya otra activa: una
     sola activa por slot (`uq_incarnation_active`).
+
+    Las sella como vistas AHORA (R-11): mientras estuvo filtrada nadie la
+    refrescó, y con el sello viejo el cierre por ausencia de la noche la daría
+    por retirada antes de que la cosecha pudiera volver a verla.
     """
     rows = (
         await session.execute(
@@ -278,7 +282,8 @@ async def restore_unfiltered(session, batch: int = APPLY_BATCH) -> int:
     ids = [r.id for r in rows]
     await session.execute(
         sa.text(
-            "UPDATE source_listing_incarnations i SET ended_at = NULL "
+            "UPDATE source_listing_incarnations i "
+            "SET ended_at = NULL, last_seen_at = clock_timestamp() "
             "FROM vacancies v WHERE v.id = i.vacancy_id AND v.id = ANY(:ids) "
             "AND i.ended_at = v.archived_at "
             "AND NOT EXISTS (SELECT 1 FROM source_listing_incarnations other "

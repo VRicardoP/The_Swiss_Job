@@ -343,3 +343,44 @@ def test_repeating_the_same_put_queues_the_task_again(db, enabled):  # noqa: F81
     again = put(factory, token, [pattern])
     assert again.json()["added"] == again.json()["removed"] == 0
     assert enabled == [1, 1]
+
+
+def test_restored_vacancy_survives_the_absence_sweep(db, enabled):  # noqa: F811
+    """R-11: lo restaurado no lo cierra D7 por el tiempo que estuvo filtrado
+    (archivado sin motivo, la purga lo borraría)."""
+    from jobhunt_core.archive import close_disappeared
+
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    title = f"{tok} role"
+    _pid, vacs, _ = api._seed_matches(factory, created, titles=(title,))
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    put(factory, token, [tok])
+    apply(factory)
+    # Mientras estuvo filtrada, su fuente completó tres barridos exhaustivos.
+    sql(
+        factory,
+        "UPDATE source_listing_incarnations SET last_seen_at = now() - interval '2 days' "
+        "WHERE vacancy_id = :v",
+        v=vacs[title],
+    )
+    sql(
+        factory,
+        "INSERT INTO source_scope_state (scope_id, exhaustive_sweep_at) "
+        "SELECT hs.id, ARRAY[now(), now(), now()] FROM harvest_scopes hs "
+        "WHERE hs.source_id IN (SELECT sl.source_id FROM source_listings sl "
+        " JOIN source_listing_incarnations i ON i.source_listing_id = sl.id "
+        " WHERE i.vacancy_id = :v) ON CONFLICT (scope_id) DO UPDATE "
+        "SET exhaustive_sweep_at = EXCLUDED.exhaustive_sweep_at",
+        v=vacs[title],
+    )
+    put(factory, token, [])
+    apply(factory)
+
+    async def sweep():
+        async with factory() as session:
+            return await close_disappeared(session)
+
+    assert asyncio.run(sweep())["cerradas_desaparecidas"] == 0
+    assert vacancy(factory, vacs[title])["archived_at"] is None
+    assert vacancy(factory, vacs[title])["active"] == 1
