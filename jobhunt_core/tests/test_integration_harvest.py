@@ -1057,3 +1057,65 @@ def test_harvest_health_alerts_by_ratio_of_unreadable_items(db):
         if a["code"] == "cosecha_con_items_ilegibles"
     ]
     assert {a["scope_id"] for a in ruidosos} == {str(rota), str(con_ruido)}
+
+
+class _BoardProvider(BaseProvider):
+    """Entrega los anuncios (external_id, url) que se le den."""
+
+    name = "arbeitnow"
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.received_cursor = None
+
+    async def fetch_new(self, params, cursor, http) -> FetchResult:
+        self.received_cursor = cursor
+        return FetchResult(
+            listings=tuple(
+                RawListing(external_id=ext, url=url, payload={"id": ext})
+                for ext, url in self.rows
+            ),
+            next_cursor={"watermark": 1},
+        )
+
+
+def test_listings_lost_to_a_url_conflict_are_counted_and_alerted(db):
+    """R-08: una oferta cuya URL ya es de otro slot de la fuente se salta en cada
+    cosecha; antes sólo quedaba un `logger.warning` que nadie leía."""
+    from jobhunt_core.harvest.sink import RawListingSink
+
+    factory, created = db
+    (scope_id,) = _seed_scopes(factory, created, n=1)
+
+    def harvest(rows):
+        provider = _BoardProvider(rows)
+
+        async def go():
+            async with httpx.AsyncClient() as http:
+                return await run_scope(
+                    scope_id, provider, RawListingSink(), http, session_factory=factory
+                )
+
+        assert asyncio.run(go()).status == "ok"
+        return provider, _state(factory, scope_id).cursor
+
+    def alerts(**kw):
+        return [
+            a
+            for a in _health(factory, **kw)["alertas"]
+            if a["code"] == "cosecha_con_urls_repetidas"
+        ]
+
+    # Tres identidades para la misma URL: sólo la primera tiene slot.
+    _, cursor = harvest([(f"n{i}", "https://x/same") for i in range(3)])
+    assert cursor["_url_conflicts"] == {"skipped": 2, "batch": 3}
+    (alert,) = alerts()
+    assert alert["scope_id"] == scope_id
+    assert alert["skipped"] == 2 and alert["batch"] == 3
+    assert not alerts(invalid_ratio=0.9)
+
+    # El contador es del ÚLTIMO run, y nunca viaja al provider.
+    provider, cursor = harvest([("n0", "https://x/same")])
+    assert "_url_conflicts" not in provider.received_cursor
+    assert "_url_conflicts" not in cursor
+    assert not alerts()

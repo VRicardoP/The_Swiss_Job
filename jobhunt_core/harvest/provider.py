@@ -18,6 +18,10 @@ from jobhunt_core.harvest.types import FetchResult, RawListing
 # Runner-owned, semantic scope policy; not an upstream provider parameter.
 ADMISSION_WINDOW_PARAM = "admission_window_days"
 LEGACY_TITLE_FILTER_PARAM = "legacy_title_filter"
+# Clave interna del cursor: anuncios que el sink saltó en el último run porque
+# su URL ya es de otro slot de la misma fuente (R-08), con el tamaño del lote.
+# La lee `health`; no usa `items_seen` porque no todos los providers lo dan.
+URL_CONFLICTS_KEY = "_url_conflicts"
 
 
 class ProviderConfigError(ValueError):
@@ -123,8 +127,9 @@ class ListingSink(Protocol):
 
     A-04 aporta la implementación real. Si lanza, el runner hace rollback y el
     cursor NO avanza (ningún listing se pierde entre fetch y persistencia).
+    Devuelve los anuncios saltados por conflicto de URL dentro de la fuente.
     """
 
     async def handle(
         self, session: AsyncSession, scope_id: str, listings: tuple[RawListing, ...]
-    ) -> None: ...
+    ) -> int: ...

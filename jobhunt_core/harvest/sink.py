@@ -180,9 +180,11 @@ class RawListingSink:
 
     async def handle(
         self, session: AsyncSession, scope_id: str, listings: tuple[RawListing, ...]
-    ) -> None:
+    ) -> int:
+        """Persiste el lote; devuelve cuántos anuncios se SALTARON porque su URL
+        ya es de otro slot de la misma fuente (`_ensure_slots`, R-08)."""
         if not listings:
-            return
+            return 0
         src = (
             await session.execute(
                 sa.text(
@@ -208,7 +210,7 @@ class RawListingSink:
             valid.append(listing)
             prep_by_ext[listing.external_id] = prep
         if not valid:
-            return
+            return 0
 
         # SERIALIZACIÓN POR FUENTE (rev. A-04 #1): dos scopes de la MISMA fuente
         # tocan los mismos slots con DOS claves UNIQUE (external_id y
@@ -376,6 +378,7 @@ class RawListingSink:
             fresh_exts,
             created_incs,
         )
+        return len(by_ext) - len(slot_by_ext)
 
     async def _ensure_slots(
         self, session, source_id, by_ext: dict[str, RawListing], prep_by_ext
