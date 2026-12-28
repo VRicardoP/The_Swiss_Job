@@ -197,11 +197,11 @@ export const jobsApi = {
       }
     }
     const query = qs.toString();
-    return request(`/jobs/search${query ? `?${query}` : ""}`);
+    return authRequest(`/jobs/search${query ? `?${query}` : ""}`);
   },
 
   getJob(hash) {
-    return request(`/jobs/${hash}`);
+    return authRequest(`/jobs/${hash}`);
   },
 
 };
