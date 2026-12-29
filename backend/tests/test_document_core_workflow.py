@@ -3,21 +3,21 @@
 import hashlib
 import json
 import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from config import settings
 from models.document_delivery import DocumentDelivery
 from models.generated_document import GeneratedDocument
-from models.job import Job
 from models.jobhunt_profile_map import JobhuntProfileMap
 from models.user import User
 from tests.test_documents import (
     _auth,
     _gemini_on,
-    _insert_job,
     _register_and_get_token,
     _set_cv_text,
 )
@@ -29,7 +29,12 @@ async def test_core_ack_loss_retries_without_job_cv_or_provider(
 ):
     token, email = await _register_and_get_token(client)
     await _set_cv_text(db_session, email)
-    job_hash = await _insert_job(db_session)
+    job_hash = "d" * 32
+    offer = SimpleNamespace(title="T", company="C", description="D", tags=[])
+    catalog = SimpleNamespace(get=AsyncMock(return_value=offer))
+    monkeypatch.setattr(
+        "routers.documents.resolve_catalog", AsyncMock(return_value=catalog)
+    )
     uid = await db_session.scalar(select(User.id).where(User.email == email))
     pid, doc_id, operation = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     db_session.add(JobhuntProfileMap(user_id=uid, core_profile_id=pid))
@@ -79,8 +84,7 @@ async def test_core_ack_loss_retries_without_job_cv_or_provider(
     assert "Prepared exact output" not in pending.text
     assert await db_session.scalar(select(GeneratedDocument.id)) is None
     # A retry MUST NOT revalidate generation inputs or call a provider again.
-    await db_session.execute(delete(Job).where(Job.hash == job_hash))
-    await db_session.commit()
+    catalog.get.return_value = None
     monkeypatch.setattr(
         "routers.documents._get_gemini", lambda: pytest.fail("must not regenerate")
     )
