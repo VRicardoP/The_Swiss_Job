@@ -36,7 +36,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-28fa9a1
+    image: swissjob-core:point5-6c67631
     logging:
       driver: json-file
       options:
@@ -102,7 +102,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-28fa9a1
+    image: swissjob-core:point5-6c67631
     logging:
       driver: json-file
       options:
@@ -157,7 +157,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-28fa9a1
+    image: swissjob-core:point5-6c67631
     logging:
       driver: json-file
       options:
@@ -209,7 +209,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-28fa9a1
+    image: swissjob-core:point5-6c67631
     logging:
       driver: json-file
       options:
