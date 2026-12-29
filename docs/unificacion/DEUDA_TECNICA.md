@@ -17,7 +17,7 @@ repositorio es público. Aquí sólo figura su índice (§9).
 
 **Estado al 2026-12-29:** ejecutada. Los puntos con el título tachado están
 cerrados y en producción (frontend `point5-28fa9a1`; BFF y núcleo, posteriores: ver R-50 y R-15). Abiertos:
-R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
+R-58, R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
 R-51, R-55, R-57 y los `S-nn` que el índice no da por cerrados. Casi todo
 espera una decisión del propietario.
 
@@ -413,6 +413,29 @@ esencial, más lo que añade esta revisión:
 ---
 
 ### 3 · Núcleo — matching, datos y migraciones
+
+#### R-58 · La cosecha se presenta como Chrome 131 en 21 fuentes, y eso ya nos bloquea dos — MEDIA [P]
+
+- **Qué:** `browser_headers.py` envía el `User-Agent` y las cabeceras `Sec-*` de
+  Chrome 131. Su docstring dice que no es evasión y que dos portales rechazan a
+  un cliente sencillo; el de `native_jobgether.py` dice que no se imita a un
+  navegador. Las tres afirmaciones son falsas hoy.
+- **Medido el 2026-12-29 desde el NAS, una petición por caso:** ZIS e ISB dan 403
+  a la cosecha y 200 a `SwissJobHunter/1.0`. La causa probable es la imitación
+  incompleta: ZIS también dio 200 con sólo el `User-Agent` de Chrome. Las otras
+  18 fuentes que usan el disfraz aceptan la primera petición de su productor con
+  `SwissJobHunter/1.0`: 15 responden 200, y tres (jobscout24, NAE y VIS)
+  redirigen, sin comprobar el destino. `robots.txt` no veta la URL de ninguna;
+  gastrojob y schoolspring no lo publican y el de ISP respondió 429. Irishjobs
+  no usa el disfraz: envía el nombre por defecto de httpx.
+- **Cómo abordarlo:** cambia las cabeceras en `browser_headers.py`, único punto
+  común, y corrige los dos docstrings. Conserva `Accept` y `Accept-Language`
+  (varios portales eligen idioma con ella). Busca antes las fuentes que ponen el
+  disfraz por otra vía (sgis, schoolspring). Tras desplegar, mira la primera
+  ronda de cada cadencia: una sola petición no prueba un barrido entero.
+- **Jobgether queda fuera:** ver COTAS. Exige pedir permiso al portal.
+- **Hecho cuando:** ZIS e ISB completan una cosecha y ninguna otra fuente suma
+  bloqueos en 48 h.
 
 #### ~~R-15~~ · Unas 1.800 líneas sólo sirven a políticas de matching inactivas
 

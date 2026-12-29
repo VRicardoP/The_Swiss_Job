@@ -567,7 +567,7 @@ Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
 
 | Decisión o cota | Por qué |
 |---|---|
-| **Jobgether, ZIS e ISB responden 403 a la cosecha** | Reactivadas por el propietario el 2026-12-29 y probadas ese día: las tres siguen bloqueando. No se disfraza la petición; tres bloqueos seguidos las apagan solas. Volver a encenderlas sin un acuerdo con el portal da el mismo resultado |
+| **Jobgether no se cosecha sin su permiso** | Su buscador (`/astroapi/offer/search?…`) responde 403 con un desafío de Cloudflare y su `robots.txt` veta las URL con parámetros. La API que sí permite (`/astroapi/ai/jobs.json`) se declara para asistentes de IA que responden a búsquedas de usuarios, no para una cosecha programada. El 403 de ZIS e ISB es otra cosa y tiene arreglo: R-58 de DT-151 |
 | **Una ganadora sin anuncio se releva, no se archiva** (R-02) | Si su portal la retira y una perdedora sigue publicada, ésta pasa a ganadora con su enlace y el estado del usuario. No es «deshacer fusión»: el grupo sigue unido. Conservar la ganadora sin más la servía con el enlace muerto. Hasta el barrido de las 05:35 puede verse así; si una cosecha bloquea parte del grupo, se deja para la noche siguiente |
 | **La lista de filtros de admisión es global y no tiene rol propio** | Escribirla exige `profiles:write` y, en el BFF, vínculo de operador. Un cambio no puede retirar más del 10 % de las activas (las cinco reglas de diciembre sumaban el 3,5 %); varios cambios seguidos sí pueden sumar más. Rol y scope propios esperan al fin de la pausa de rotaciones |
 | **Los filtros se declaran como lista entera** (R-25) | El cliente la relee justo antes del `PUT`; queda la carrera entre las dos si dos usuarios editan a la vez. La cerraría un `If-Match` |
