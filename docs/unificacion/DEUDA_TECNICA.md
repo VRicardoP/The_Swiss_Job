@@ -417,8 +417,7 @@ esencial, más lo que añade esta revisión:
 #### R-58 · La cosecha se presenta como Chrome 131 en 21 fuentes — MEDIA [P]
 
 - **Qué:** `browser_headers.py` envía el `User-Agent` y las cabeceras `Sec-*` de
-  Chrome 131. Su docstring dice que no es evasión y cita dos ficheros que ya no
-  existen; el de `native_jobgether.py` dice que no se imita a un navegador.
+  Chrome 131. Los comentarios que lo negaban se corrigieron el 2026-12-29.
 - **Cambiar de nombre NO evita el 403 de ZIS e ISB.** Medido el 2026-12-29 desde
   el NAS, 6 peticiones por caso, alternadas y separadas 4 s:
 
@@ -435,20 +434,24 @@ esencial, más lo que añade esta revisión:
   `swiss_schools_sgis`; las dos completaron su barrido el 2026-12-28. Por eso se
   aparcaron ZIS e ISB el 2026-12-16. Se reactivaron el 2026-12-29 y se apagan
   solas tras tres bloqueos seguidos.
-- **Las demás fuentes aceptan el nombre honesto:** con `SwissJobHunter/1.0`, 15
-  de las otras 18 dieron 200 en una petición y tres redirigen; de esas, NAE y VIS
-  completaron un barrido y la portada de jobscout24 dio 200. `robots.txt` no veta
-  la URL de ninguna; gastrojob y schoolspring no lo publican y el de ISP
-  respondió 429. Irishjobs envía el nombre por defecto de httpx.
-- **Decisión del propietario:** presentarse con el nombre propio es una cuestión
-  de transparencia, no de bloqueos, y puede traer bloqueos nuevos.
+- **El nombre honesto rompe ISP, que hoy funciona.** Medido el mismo día, 6
+  cosechas por caso, alternadas y separadas 5 s: `swiss_schools_isp` completa
+  6 de 6 como Chrome y 1 de 6 como `SwissJobHunter/1.0`; las otras cinco dan 429
+  con desafío de Cloudflare.
+- **Las otras 17 fuentes que funcionan lo aceptan:** todas completaron un barrido
+  entero con sus parámetros de producción, sin guardar nada y sin ningún bloqueo.
+  Es un solo barrido por fuente. Irishjobs no entra: envía el nombre por defecto
+  de httpx.
+- **Decisión del propietario (2026-12-29):** cambiar sólo si no bloquea ninguna
+  fuente que funcione. ISP no lo cumple, así que **no se cambió**. Queda por
+  decidir si se cambia en las demás y qué se hace con ISP.
 - **Cómo abordarlo si se aprueba:** cambia las cabeceras en `browser_headers.py`,
   único punto común (sgis y schoolspring lo reciben a través de
-  `native_swiss_schools`). Conserva `Accept` y `Accept-Language`. Corrige los dos
-  docstrings. Tras desplegar, vigila los bloqueos de todas las fuentes 48 h.
+  `native_swiss_schools`). Conserva `Accept` y `Accept-Language`. Tras desplegar,
+  vigila los bloqueos de todas las fuentes 48 h.
 - **No hagas:** añadir más señas de navegador ni reintentar para pasar el desafío.
 - **Jobgether queda fuera:** ver COTAS. Exige pedir permiso al portal.
-- **Hecho cuando:** hay decisión, y los docstrings dicen lo que hace el código.
+- **Hecho cuando:** está decidido qué identidad usa cada fuente y aplicado.
 
 #### ~~R-15~~ · Unas 1.800 líneas sólo sirven a políticas de matching inactivas
 
