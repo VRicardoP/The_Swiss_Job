@@ -17,7 +17,7 @@ repositorio es público. Aquí sólo figura su índice (§9).
 
 **Estado al 2026-12-29:** ejecutada. Los puntos con el título tachado están
 cerrados y en producción (núcleo, BFF y frontend `point5-28fa9a1`). Abiertos:
-R-15, R-38 (ver su nota), R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
+R-15, R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
 R-50, R-51, R-55, R-57 y los `S-nn` que el índice no da por cerrados. Casi todo
 espera una decisión del propietario.
 
@@ -795,9 +795,9 @@ push no hay despliegue, y el despliegue no espera al CI.
   Console), #86 (confirmar en móvil DT-208 a DT-210), #87 (rediseño móvil con
   prototipo aprobado), #99 (remoto del repo raíz).
 
-#### R-38 · Gestión de ofertas en el Portfolio (M4) — PENDIENTE (era #101-#107)
+#### ~~R-38~~ · Gestión de ofertas en el Portfolio (M4) — PENDIENTE (era #101-#107)
 
-> **PARCIAL 2026-12-29** — ESTADO_M4
+> **CERRADO 2026-12-29** — Portfolio backend PR #28 y #29 (`board-cc5c85f`) y frontend PR #5, publicado en Cloudflare Pages; el `vacancy_id` de las 11 fuentes que no lo traían, en SwissJob PR #122. Probado contra el núcleo de producción en sólo lectura. «Añadir a filtros» no se lleva al Portfolio: la lista tiene un solo dueño.
 
 - En SwissJob están hechos M1-M3b y M5. Falta llevar al Portfolio buscador,
   selección múltiple, descarte en lote con deshacer y papelera en sus ventanas
