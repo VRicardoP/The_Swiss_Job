@@ -528,7 +528,7 @@ Tomadas por el propietario sobre `docs/PLAN_ACCION_EFICIENCIA_2026-11-26.md`, fa
 
 | Decisión o cota | Por qué |
 |---|---|
-| **Sólo `cosine-baseline:v1` activa** | La híbrida v4 no pasó su gate (NO-GO del 2026-09-02) y evaluaba en sombra: 27 % del tiempo de PostgreSQL |
+| **Sólo existe `cosine-baseline:v1`** (el código de las demás se retiró el 2026-12-29, R-15) | La híbrida v4 no pasó su gate (NO-GO del 2026-09-02) y evaluaba en sombra: 27 % del tiempo de PostgreSQL |
 | **Se fusiona, no se borra, un duplicado** (`merged_into`, `merge_log`, `merge_transfers`) | Borrar perdía el estado del usuario y dejaba sin destino ids que guardan los clientes |
 | **Sólo se fusiona `rule:merge-exact-v1`** (mismo `text_hash` y ubicación, sin salario ni `remote` contradictorios); lo demás sigue `pending` | El coseno mide plantilla (§2.1) y ningún acta midió la precisión de fusionar por similitud. Un par `rejected` no se fusiona ni por transitividad |
 | **Gana la vacante con encarnación nativa activa**, no la más antigua (se aparta de ADR-04) | La más antigua sería la copia `legacy:*`, que el archivado retira a los 120 días |

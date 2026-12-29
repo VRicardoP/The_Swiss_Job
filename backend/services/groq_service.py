@@ -9,8 +9,7 @@ documentos. El SDK de Groq es SINCRONO: cada llamada va a `run_in_threadpool`.
 DT-148 B1 (2026-10-21): aquí vivía además la rama de re-ranking LLM del Stage 3
 del matching —442 LOC con su caché de veredictos, su prompt de sistema y su
 huella de perfil—. El Stage 3 murió con `job_matcher.py` en `42ecf96` y la rama
-quedó sostenida solo por sus tests. El re-ranking de hoy es el cross-encoder
-del núcleo (`jobhunt_core/cross_encoder.py`), que no pasa por Groq.
+quedó sostenida solo por sus tests.
 """
 
 from functools import lru_cache

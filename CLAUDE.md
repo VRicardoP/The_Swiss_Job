@@ -339,8 +339,8 @@ quedan menos de 21 d. Las dos de producción no tienen caducidad (2026-12-29).
   exige `CORE_IMAGE_TAG` en vez de una etiqueta de hace un mes.
 
 - **Complejidad, medida el 2026-12-29** (`radon cc -s jobhunt_core backend scripts tools`):
-  **4.269 A · 667 B · 212 C · 22 D · 0 E · 0 F**. `matching.py` es el único fichero de
-  código con mantenibilidad C (`radon mi`: 0,00; 2.747 LOC). Historia: A-32/A-33 de
+  **4.152 A · 625 B · 199 C · 21 D · 0 E · 0 F**. Ningún fichero de código tiene ya
+  mantenibilidad C (`radon mi`); sí dos de tests. Historia: A-32/A-33 de
   `docs/audits/AUDITORIA_2026-11-02.md`.
 
   El estándar de CC ≤ 10 para código NUEVO sigue vigente (`radon cc -s -n C`), y
@@ -525,7 +525,7 @@ Estos principios tienen prioridad sobre velocidad, brevedad o DRY.
 # Arrancar entorno completo
 docker compose up -d
 
-# Tests backend: 731 passed, ~2 min en el CI (2026-12-29).
+# Tests backend: 723 passed, ~2 min en el CI (2026-12-29).
 # OJO: NO lances dos pytest a la vez CONTRA LA MISMA BASE — el teardown hace
 # TRUNCATE ... CASCADE de swissjobhunter_test y las dos corridas se vacían las
 # tablas entre sí (deadlocks + falsos rojos). La suite del core usa otra base
@@ -574,7 +574,7 @@ docker compose up -d
 # las corridas en contenedor.)
 cd backend && ../.venv/bin/python -m pytest tests/ -q -p no:cacheprovider  # con el entorno de arriba
 
-# Tests core (2.164 passed, 5-6 min en el CI — 2026-12-29)
+# Tests core (2.072 passed, 5-6 min en el CI — 2026-12-29)
 # OJO 1 — el perfil: desde la auditoría P1-3 el compose BASE no monta ./jobhunt_core
 # (imagen operativa inmutable). Los tests van con el override de desarrollo, que
 # es el que monta el árbol de trabajo; sin él se probaría el código de la IMAGEN.

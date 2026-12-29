@@ -16,8 +16,8 @@ Los puntos de **seguridad** (`S-01`…`S-15`) están descritos y guiados en
 repositorio es público. Aquí sólo figura su índice (§9).
 
 **Estado al 2026-12-29:** ejecutada. Los puntos con el título tachado están
-cerrados y en producción (núcleo, BFF y frontend `point5-28fa9a1`). Abiertos:
-R-15, R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
+cerrados y en producción (frontend `point5-28fa9a1`; BFF y núcleo, posteriores: ver R-50 y R-15). Abiertos:
+R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
 R-51, R-55, R-57 y los `S-nn` que el índice no da por cerrados. Casi todo
 espera una decisión del propietario.
 
@@ -414,7 +414,9 @@ esencial, más lo que añade esta revisión:
 
 ### 3 · Núcleo — matching, datos y migraciones
 
-#### R-15 · Unas 1.800 líneas sólo sirven a políticas de matching inactivas — DECISIÓN [P] antes de DT-148 D1
+#### ~~R-15~~ · Unas 1.800 líneas sólo sirven a políticas de matching inactivas
+
+> **CERRADO 2026-12-29** — PR #125. Retiradas las híbridas RRF, el rerank y el cross-encoder con su materialización, `onnxruntime` y `train_cross_encoder`. `matching.py` baja de 2.747 a 1.392 líneas. Coseno idéntico por huella. Las filas de `scoring_policies` se conservan; declararlas o evaluarlas falla con «algoritmo de matching no soportado».
 
 - `matching.py` ≈64-1073 y ≈1139-1250 (RRF híbrido, léxicos, cross-encoder),
   `cross_encoder.py`, `ce_runtime.py`, `materialization.py`,
@@ -1061,7 +1063,7 @@ errores) y `DT148_RELEVO.md`.
 | C2, C3, C4, C5 (núcleo) | Abiertos. C3: `api/v1.py` se ha desplazado; recalcula toda línea |
 | C6, C7 (BFF) | Abiertos. `sync_profile_snapshot` (22) y `reconcile_replica` (22) siguen en grado D |
 | C8, D7 (frontend) | Absorbidos en R-29 |
-| D1, D2, D6 (`matching.py`) | **Bloqueados por R-15** |
+| D1, D2, D6 (`matching.py`) | Desbloqueados: R-15 cerrado (PR #125); remídelos antes, la mitad del fichero ya no existe |
 | D3 (`RawListingSink`) | Abierto. Trampa: dos tests llaman a privados (`_lock_vacancies`, `_write_dedup_candidates`) |
 | D4 (negocio en routers), D5 (alta de fuente en cuatro registros) | Abiertos. D5 se cruza con R-14 (tabla `_altas_exact_match`) |
 | E5 (números mágicos), E6 (convenciones, **[P]**) | Abiertos |
