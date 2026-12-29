@@ -37,14 +37,14 @@
 - **Backend**: FastAPI + Celery + PostgreSQL (pgvector) + Redis
 - **Frontend**: React + TailwindCSS v4 + Vite
 - **Cosecha: NATIVA y ÚNICA del core.** En el BFF no queda NINGÚN productor:
-  `backend/providers/` está **vacío** y de `backend/scrapers/` sólo sobrevive
+  `backend/providers/` ya no existe y de `backend/scrapers/` sólo sobrevive
   `swiss_schools_config.py`, que ya no es un scraper sino la tabla de los
   colegios vigilados. Las listas `LEGACY_DISABLED_*` NO existen: no hay nada
-  que deshabilitar. Lo cosecha todo `jobhunt.harvest.dispatch_native` en tres
+  que deshabilitar. Lo cosecha todo `jobhunt.harvest.dispatch_native` en cuatro
   cadencias (DT-147): **6 h** a las 01:30/07:30/13:30/19:30, **12 h** a las
-  09:30/21:30 y **24 h** a las 23:30 (Europe/Zurich), una tarea acotada por
+  09:30/21:30, **24 h** a las 23:30 y **semanal** los lunes a las 23:45 (Europe/Zurich), una tarea acotada por
   scope. Medido en PRODUCCIÓN el 2026-10-20: 72 fuentes en el registro, **40
-  con scope habilitado y 50 scopes**, 94.807 vacantes activas, ninguna fuente
+  con scope habilitado y 50 scopes** (127.323 vacantes activas el 2026-12-29), ninguna fuente
   apagada por bloqueo. Actas: `docs/audits/POINT4_CUTOVER_2026-09-22.md` y
   DT-144/DT-145/DT-147 del ledger
 - **Lo que el BFF SÍ ejecuta**: `swissjob-worker` corre `tasks.maintenance_tasks`
@@ -54,13 +54,12 @@
   atiende un contenedor aparte, `worker-ai` (concurrencia 1); en producción no
   existe y es el mismo `swissjob-worker` quien consume `-Q default,ai`.
   APScheduler despacha CUATRO citas: purga de refresh 03:45, idioma de títulos
-  cada 5 min, salud de watchlist cada 6 h y alerta de profesor cada 6 h (que
+  cada 5 min, salud de watchlist cada 6 h y alerta de profesor cada 6 h, por reloj (que
   lee el CATÁLOGO DEL CORE, no `jobs`). El digest de watchlist se retiró
   (A-10, 2026-12-09): leía `match_results`, sin escritor
 - **`jobs` es un ARCHIVO de sólo lectura.** Última alta en producción:
-  11-10-2026; no tiene ningún escritor desde el corte de la cosecha. La siguen
-  LEYENDO `routers/documents.py` y `tasks/watchlist_tasks.py`, y por eso no se
-  borra. A-21 (2026-12-09) retiró el overlay local de feedback y el ajuste
+  11-10-2026; no tiene ningún escritor desde el corte de la cosecha. Desde R-19 (DT-151)
+  tampoco la lee nadie; retirar la tabla es decisión del propietario. A-21 (2026-12-09) retiró el overlay local de feedback y el ajuste
   `CORE_FEEDBACK_ENABLED`: el core es el único escritor de feedback y
   `match_results` ya no tiene escritor latente. DT-148 retiró lo que la escribía o
   la barría: chequeo nocturno de URLs, limpieza de caducadas a 60 días, digest
@@ -74,13 +73,14 @@
   (`False` por defecto, `'true'` en producción). Orden de las citas diarias: fusión de
   duplicados 00:30 (espera a que acabe la cosecha de las 23:30 y se salta la noche
   si a las 01:20 sigue) → archivado y cierre de desaparecidas 05:35 → purga
-  FÍSICA de archivadas 05:50 (`vacancy_purge.py`; `CORE_VACANCY_PURGE_MODE`, por
-  defecto `dry_run`: sólo cuenta y lo deja en el log) → materialización 06:15 →
+  FÍSICA de archivadas 05:50 (`vacancy_purge.py`; `CORE_VACANCY_PURGE_MODE`: `dry_run` por
+  defecto, **`on` en producción** desde el 2026-12-15, igual que los filtros de
+  admisión, `CORE_ADMISSION_FILTERS_ENABLED`) → materialización 06:15 →
   retención 06:40. La salud de la cosecha publica SIEMPRE el
   censo del parque, porque `alertas: []` sobre un parque medio invisible se leía
   como cosecha sana. Migraciones propias vía `core-migrate`; la cabeza al
-  2026-12-16 es **`core0066`** (índices de FK para la purga; antes `core0064`, filtros de admisión) y la cadena NO va
-  en orden numérico al final: `core0059 → 0062 → 0061 → 0060 → 0063 → 0064 → 0065 → 0066`.
+  2026-12-29 es **`core0067`** (autor de los filtros e índice de encarnaciones) y la cadena NO va
+  en orden numérico al final: `core0059 → 0062 → 0061 → 0060 → 0063 → 0064 → 0065 → 0066 → 0067`.
   **En PRODUCCIÓN el worker está partido en tres** (`scripts/split_core_workers.py`):
   `swissjob-core-worker-r5`, `swissjob-core-harvest-worker-r5` y
   `swissjob-core-ops-worker-r5`; en local es uno solo. **La imagen del core es
@@ -90,7 +90,7 @@
 - **La CDC sombra (Fase B) se RETIRÓ** el 2026-10-13 (`3ed6462`): no existen
   `jobhunt_core/shadow/`, el servicio `core-capture`, el slot lógico
   `jobhunt_shadow` ni el proyector. Lo único que sobrevive es el handler
-  `providers/legacy_shadow.py`, que resuelve la identidad de las encarnaciones
+  `jobhunt_core/harvest/providers/legacy_shadow.py`, que resuelve la identidad de las encarnaciones
   `legacy:*` que quedan en el corpus, y caduca con ellas (COTAS, ~enero 2027)
 - **Matching activo: sólo `cosine-baseline:v1`** (2026-11-26). La híbrida v4, que
   no pasó su gate, se desactivó con `python -m jobhunt_core.policy_ctl declare`,
@@ -100,7 +100,7 @@
   feed del core. El título en inglés llega del core (`title_en`) y el resumen se sirve desde
   `job_enrichments`, sólo para lo que el panel muestra (2026-11-26);
   diagnóstico del panel de ofertas: `docs/audits/DIAGNOSTICO_PANEL_OFERTAS_2026-09-23.md`
-- **Documentación de referencia**: **cotas aceptadas y decisiones deliberadas → `docs/COTAS_Y_DECISIONES.md`** (léelo ANTES de "arreglar" cualquier limitación: varias se intentaron cerrar y el intento fue peor que la cota); estado y contadores vigentes → `docs/unificacion/ESTADO_Y_HOJA_DE_RUTA.md` **§49** (2026-11-26; las secciones anteriores son fotos previas), qué queda abierto del plan de eficiencia → `docs/PLAN_ACCION_EFICIENCIA_2026-11-26.md` §0, y la deuda viva → `docs/unificacion/DEUDA_TECNICA.md` (DT-148 arriba, con lo ejecutado y lo abierto) — **si vas a RETOMAR DT-148, empieza por `docs/unificacion/DT148_RELEVO.md`**: estado exacto, orden recomendado, los comandos que funcionan de verdad (el de los tests del núcleo tiene tres condiciones y las tres hacen falta) y las trampas ya pisadas; core → `docs/unificacion/PLAN_UNIFICACION_JOBHUNTING.md` (§23–§24) y `docs/unificacion/CONTRATOS_FASE_A.md`, los tres en `/home/lothar/Public/`; legacy → `docs/`
+- **Documentación de referencia**: **cotas aceptadas y decisiones deliberadas → `docs/COTAS_Y_DECISIONES.md`** (léelo ANTES de "arreglar" cualquier limitación: varias se intentaron cerrar y el intento fue peor que la cota); estado y contadores vigentes → `docs/unificacion/ESTADO_Y_HOJA_DE_RUTA.md` **§49** (2026-11-26; las secciones anteriores son fotos previas), qué queda abierto del plan de eficiencia → `docs/PLAN_ACCION_EFICIENCIA_2026-11-26.md` §0, y la deuda viva → `docs/unificacion/DEUDA_TECNICA.md` (**DT-151, al principio: el índice único de lo abierto**; no leas más allá de ella salvo con `grep`) — **si vas a RETOMAR DT-148, empieza por `docs/unificacion/DT148_RELEVO.md`**: estado exacto, orden recomendado, los comandos que funcionan de verdad (el de los tests del núcleo tiene tres condiciones y las tres hacen falta) y las trampas ya pisadas; core → `docs/unificacion/PLAN_UNIFICACION_JOBHUNTING.md` (§23–§24) y `docs/unificacion/CONTRATOS_FASE_A.md`, en este repo; legacy → `docs/`
 
 ---
 
@@ -246,8 +246,9 @@ Antes un refresh era una llave firmada de `REFRESH_TOKEN_EXPIRE_DAYS` días
   prueba si el token servía.
 - `users.token_version` viaja dentro del access token (`tv`) y se comprueba en
   `get_current_user`. `token_store.revocar_todas_las_sesiones()` lo incrementa:
-  es el corte que debe ejecutar un cambio de contraseña o una baja de cuenta
-  (hoy no hay endpoint para ninguna de las dos; el mecanismo va antes).
+  es el corte
+  que ejecuta `POST /auth/change-password`. La baja de cuenta es
+  `DELETE /profile/delete-all`.
 - Ventana de migración: los refresh anteriores a T9 no traen `jti`, se aceptan
   UNA vez y salen con familia nueva. La cierra su propia caducidad.
 - La política vive en `backend/services/token_store.py`; el router sólo la
@@ -257,7 +258,8 @@ Antes un refresh era una llave firmada de `REFRESH_TOKEN_EXPIRE_DAYS` días
 Las credenciales del core también caducan: `create_credential` pone 90 d
 (`CORE_CREDENTIAL_TTL_DAYS`) si no se le da fecha, `scripts/rotate_credential.py`
 rota con solape en dos pasos, y `jobhunt.credentials.check_health` alerta del
-solape que lleva más de 7 d sin cerrar.
+solape que lleva más de 7 d sin cerrar y de la última credencial viva a la que le
+quedan menos de 21 d. Las dos de producción no tienen caducidad (2026-12-29).
 
 ## Operación: lo que existe desde el 2026-09-28 (T13, A19-04, A19-17)
 
@@ -340,36 +342,10 @@ solape que lleva más de 7 d sin cerrar.
   `docker-compose.prebuilt.yml` se retiró (rompía la CDC); `docker-compose.core-local.yml`
   exige `CORE_IMAGE_TAG` en vez de una etiqueta de hace un mes.
 
-- **Complejidad RE-MEDIDA el 2026-11-02** con radon 6.0.1 (auditoría A-33/A-32,
-  `docs/audits/AUDITORIA_2026-11-02.md`). La cifra anterior («dos grados E, 32
-  cada uno, 23 en grado D», del 2026-10-20) **llevaba fecha y aun así mentía en
-  las dos direcciones**:
-
-  | | Decía (2026-10-20) | Era (2026-11-02) | Era (2026-11-04) | Era (2026-12-10) | Es (2026-12-15) |
-  |---|---|---|---|---|---|
-  | Grado **F** | no lo mencionaba | **1** — `check_source_ownership.py validate` = **CC 80** | **0** ✅ | **0** | **0** |
-  | Grado E | 2 (myscience + schuljobs) | **1** — sólo `native_schuljobs.fetch_new` (32) | **1** | **3** | **0** ✅ |
-  | Grado D | 23 | **20** | **25** (el reparto de `validate`) | **22** | **22** |
-
-  Reparto al 2026-12-15 (`radon cc -s jobhunt_core backend scripts tools`):
-  **4.087 A · 633 B · 215 C · 22 D · 0 E · 0 F**. Los tres E del 2026-12-10
-  (`SchulJobsProvider.fetch_new` 36, `dedup_merge.merge_batch` 35 y
-  `MyScienceProvider.fetch_new` 31) se partieron en fases sin cambiar
-  comportamiento: el peor de los trozos es B (10).
-
-  **El grado F se cerró el 2026-11-04** (A-33): `validate` se partió en seis
-  familias de invariante y pasó de CC 80 a D(28) como peor caso, con salida
-  byte-idéntica y **24 tests de caracterización** donde no había ninguno. Era la
-  función más compleja del repositorio con diferencia, corría como **paso 1 del
-  CI** y como primera línea de `deploy_nas.sh`, y **ninguna cota la amparaba**
-  (la A19-13 se quedó sin objeto al retirarse las herramientas de la Fase E en
-  P3 de DT-145).
-
-  **Mantenibilidad (`radon mi`), 2026-12-10:** `matching.py` es otra vez el
-  único fichero de código en grado C (0,35). `harvest/providers/native_json.py`,
-  que el 2026-11-02 era C (8,07) y contradecía la premisa de DT-148 D1, está hoy
-  en B (9,07). Fuera de eso sólo tienen C dos ficheros de tests
-  (`test_integration_api.py` y `test_integration_delivery.py`).
+- **Complejidad, medida el 2026-12-29** (`radon cc -s jobhunt_core backend scripts tools`):
+  **4.269 A · 667 B · 212 C · 22 D · 0 E · 0 F**. `matching.py` es el único fichero de
+  código con mantenibilidad C (`radon mi`: 0,00; 2.747 LOC). Historia: A-32/A-33 de
+  `docs/audits/AUDITORIA_2026-11-02.md`.
 
   El estándar de CC ≤ 10 para código NUEVO sigue vigente (`radon cc -s -n C`), y
   `radon` está instalado en el host (`~/.local/bin/radon`): **mídelo, no lo
@@ -439,9 +415,9 @@ Los invariantes de abajo valen igual.
 
 **El `limit=3000` ya NO es la lectura habitual de producción** (corregido el
 2026-11-02; esta sección describía el estado anterior a DT-148 A17). Hoy es
-`MatchPage.jsx:53-58` → `facetsEnabled ? PAGE_SIZE : 3000`, o sea **50 filas por
+`MatchPage.jsx` → `facetsEnabled ? PAGE_SIZE : 3000`, o sea **50 filas por
 categoría cuando las facetas responden**, y las facetas están ON en producción
-(`deploy/nas/swissjob.configured.yml:62` → `CORE_MATCH_FACETS_ENABLED: 'true'`).
+(`deploy/nas/swissjob.configured.yml` → `CORE_MATCH_FACETS_ENABLED: 'true'`).
 
 El recorrido de 3.000 **sobrevive como camino de RESPALDO** para cuando
 `/match/facets` falla (`legacyMode = facetsQuery.isError`), y ahí el invariante
@@ -513,10 +489,7 @@ Tres cosas que NO deben deshacerse sin medir:
    payload, así que el core construye la página igual para contestar 304.
    Cuatro cotas que NO deben deshacerse: sólo se cachea el recorrido
    **completo**; sólo se pregunta la versión si `needed > FEED_PAGE_LIMIT`
-   (**500**, no 100 — el umbral documentado se quedó en la época de las páginas
-   de 100; `core_client.py:36,908`); el overlay
-   LOCAL (candidatura, urgencia, borrador) se relee siempre y el estado del
-   core está cubierto por la versión; y sin versión fiable **se recorre**. Fijado por
+   (**500**, no 100); el estado del core está cubierto por la versión; y sin versión fiable **se recorre**. Fijado por
    `backend/tests/test_feed_version_cache.py` y
    `jobhunt_core/tests/test_matches_version.py`.
 
@@ -556,11 +529,7 @@ Estos principios tienen prioridad sobre velocidad, brevedad o DRY.
 # Arrancar entorno completo
 docker compose up -d
 
-# Tests backend. OJO A LA CIFRA: esta línea decía «750 passed, ~10-12 min
-# (medido el 2026-10-20)» y las dos cifras estaban mal. Medido el 2026-11-04:
-# son **669** (lo mismo que ya decía `DT148_RELEVO.md`, que era el dato bueno) y
-# tardan **2 min 40 s** ejecutándolas NATIVAS en el host. Los 10-12 min eran el
-# coste de hacerlo dentro del contenedor.
+# Tests backend: 731 passed, ~2 min en el CI (2026-12-29).
 # OJO: NO lances dos pytest a la vez CONTRA LA MISMA BASE — el teardown hace
 # TRUNCATE ... CASCADE de swissjobhunter_test y las dos corridas se vacían las
 # tablas entre sí (deadlocks + falsos rojos). La suite del core usa otra base
@@ -609,7 +578,7 @@ docker compose up -d
 # las corridas en contenedor.)
 cd backend && ../.venv/bin/python -m pytest tests/ -q -p no:cacheprovider  # con el entorno de arriba
 
-# Tests core (1.785 passed · 1 skipped, ~8 min — medido el 2026-10-20)
+# Tests core (2.164 passed, 5-6 min en el CI — 2026-12-29)
 # OJO 1 — el perfil: desde la auditoría P1-3 el compose BASE no monta ./jobhunt_core
 # (imagen operativa inmutable). Los tests van con el override de desarrollo, que
 # es el que monta el árbol de trabajo; sin él se probaría el código de la IMAGEN.
@@ -633,17 +602,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml \
 # Linting — ruff FIJADO a 0.15.14 en CI: subir la versión es una decisión, no un
 # accidente. OJO al orden si tocas ambos: formatear parte firmas largas y deja los
 # `noqa` en otra línea. Primero arreglar, luego formatear, luego RE-comprobar.
-# Y OJO a la versión DE LA IMAGEN: `requirements.txt` fija 0.15.14, pero una
-# imagen construida antes de ese pin trae 0.16.8 y da rojos que el CI no ve.
-# `ruff --version` dentro del contenedor ANTES de creerse un rojo masivo.
-docker compose exec -T backend ruff check --no-cache .
-docker compose exec -T backend ruff format --check --no-cache .
-
-# `backend/` es lo único que el contenedor monta. Para el RESTO del repo —el core,
-# `scripts/` y los .py de `docs/`, que hasta el 2026-09-24 nadie había pasado por
-# el linter (A19-23)— hay que montar la raíz:
-docker compose run --rm --no-deps -v "$PWD:/repo" -w /repo backend \
-  sh -c "ruff check --no-cache . && ruff format --check --no-cache ."
+# Ruff NO viaja en la imagen (está en requirements-dev.txt): sale del venv.
+.venv/bin/ruff check --no-cache . && .venv/bin/ruff format --check --no-cache .
 
 # Tres familias de `# noqa` que NO son deuda, y que borrar rompe cosas en silencio:
 #  - `F401/F811` de fixtures de pytest: el import hace que pytest resuelva la
@@ -699,7 +659,7 @@ jobhunt_core/        # EL MOTOR. Cosecha, matching, dedup, catálogo y entrega
                      #   swiss_schools_*) + runner + sink; kill-switch de
                      #   bloqueos (403/429/503, también los que cortan un barrido
                      #   parcial: DT-148 A2) y `SoftBlocked` para el 200 con desafío
-  matching.py        #   2.707 LOC, único fichero con mantenibilidad C: diez
+  matching.py        #   ~2.750 LOC, único fichero con mantenibilidad C: diez
                      #   responsabilidades (recetas, léxicos, candidatos, cross-encoder,
                      #   políticas, exclusiones, evaluación, feed, estado). DT-148 D1
   dedup.py           #   3 brazos detectan; sólo se FUSIONA la regla exacta
@@ -718,9 +678,7 @@ backend/             # EL BFF. API para el frontend + avisos por email
     catalog/         #   cliente del catálogo del core: search, detalle y `recent`
     matching/        #   cliente del feed /v1 + caché por VERSIÓN (ver más abajo)
     documents/ profiles/ schools/   #   un cliente por capacidad, todos al core
-    groq_service.py  #   `get_chat_response` (documentos y carta). La rama de
-                     #   re-ranking que queda dentro está MUERTA desde el corte:
-                     #   442 LOC sin llamador que DT-148 B1 retira
+    groq_service.py  #   `get_chat_response` (documentos, carta y análisis de CV)
     gemini_service.py#   Gemini 3.6 Flash, PRIMARIO de CV/carta; fallback a Groq
     language_detection.py   # idioma del título para la UI (la traducción es del core, D10)
     teacher_alert.py #   docencia de primaria: categoría H del catálogo + nivel
@@ -728,16 +686,16 @@ backend/             # EL BFF. API para el frontend + avisos por email
   scrapers/swiss_schools_config.py  # tabla de colegios vigilados, no un scraper
   tasks/             #   maintenance (purga de refresh), watchlist, alert, profile,
                      #   language. Sin cosecha: la hace el core
-  models/            #   SQLAlchemy. `jobs` y `match_results` son ARCHIVO: se leen,
-                     #   no se escriben
+  models/            #   SQLAlchemy. `jobs` y `match_results` son ARCHIVO: no se escriben;
+                     #   de `match_results` sólo lee `documents.py` (skills de lo antiguo)
 
-frontend/src/        # React + Vite. `/match` pide limit=3000 a propósito (agregados
-                     # en cliente); «AI Job Match» es OTRA ventana, la del Portfolio
+frontend/src/        # React + Vite. `/match` pide 50 por categoría; 3000 es el respaldo
+                     # si fallan las facetas. «AI Job Match» es OTRA ventana, la del Portfolio
 ```
 
 Modelos LLM (verificados contra el catálogo VIVO el 2026-09-15):
 `GROQ_MODEL=openai/gpt-oss-120b` (fallback docs), `GROQ_RERANK_MODEL=qwen/qwen3.8-27b`
-(hoy sólo TRADUCCIÓN: el re-ranking del Stage 3 murió con `job_matcher`),
+(en el BFF, el modelo por defecto de `groq_service`: carta y análisis de CV; la traducción es del núcleo),
 Gemini `gemini-3.6-flash` (primario docs).
 **Groq decomisa modelos sin avisar y el fallo es MUDO**: `qwen3.6-27b` devolvía
 `model_not_found` y la traducción de títulos y el Stage 3 llevaban tiempo caídos sin
@@ -747,4 +705,4 @@ modelo. Decomisos: `llama-3.3-70b-versatile` (2026-08-16), `llama-4-scout`
 con 3.8 pero se mantiene como protección ante un futuro modelo que razone.
 
 > Para detalles de cada componente, consultar `docs/` (legacy) y, para el core,
-> `docs/unificacion/PLAN_UNIFICACION_JOBHUNTING.md` y `docs/unificacion/CONTRATOS_FASE_A.md` en `/home/lothar/Public/`
+> `docs/unificacion/PLAN_UNIFICACION_JOBHUNTING.md` y `docs/unificacion/CONTRATOS_FASE_A.md`

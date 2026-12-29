@@ -1,5 +1,1121 @@
 # Deuda técnica — proyecto jobhunting (SwissJob + jobhunt-core)
 
+## DT-151 · Revisión integral 2026-12-28 (SwissJob + ReactPortfolio) — DEUDA VIGENTE UNIFICADA
+
+**Esta entrada es el índice único de lo que está ABIERTO.** Sustituye, como lista
+de trabajo, a la «Foto de la deuda al 18-12» de `docs/PENDIENTES.local.md`, a lo
+que quedaba abierto de DT-148 (secciones C, D, E5-E8, F3, B5 3-4), de DT-149 y
+de la fase 5 del plan de eficiencia (DT-150), y a las fichas abiertas del
+`DEUDA_TECNICA.md` de ReactPortfolio. Cada punto dice qué absorbe. Las entradas
+antiguas se conservan como historia y como detalle de ejecución; **si esta
+entrada y una antigua se contradicen, manda esta, y si esta y el código se
+contradicen, manda el código.**
+
+Los puntos de **seguridad** (`S-01`…`S-15`) están descritos y guiados en
+`docs/PENDIENTES.local.md`, sección «DT-151 · Seguridad», fuera de git: este
+repositorio es público. Aquí sólo figura su índice (§9).
+
+**Estado al 2026-12-29:** ejecutada. Los puntos con el título tachado están
+cerrados y en producción (núcleo, BFF y frontend `point5-28fa9a1`). Abiertos:
+R-15, R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
+R-50, R-51, R-55, R-57 y los `S-nn` que el índice no da por cerrados. Casi todo
+espera una decisión del propietario.
+
+### Cómo se hizo y qué fiabilidad tiene
+
+Ocho revisiones paralelas en sólo lectura sobre `6340c7c` (SwissJob),
+`0c881c4` (Portfolio backend) y `f6a321b` (Portfolio frontend): cosecha, resto
+del núcleo, BFF, frontend, backend y frontend del Portfolio, seguridad
+transversal e infraestructura/CI/documentación. Cada hallazgo se contrastó con
+`COTAS_Y_DECISIONES.md`, este ledger, `PENDIENTES.local.md` y la auditoría del
+2026-11-02 antes de admitirlo. Los graves los releí yo en el código después.
+
+Tres avisos de método, porque este proyecto ya los ha pagado:
+
+- **«CONFIRMADO» significa confirmado en el CÓDIGO** (lectura, grep o ejecución
+  local). **Nada se probó contra producción.** Donde el impacto depende de
+  producción, el punto empieza por una medición de sólo lectura.
+- **Dos revisores se contradijeron** sobre quién puede declarar la lista global
+  de filtros; lo resolví leyendo (`declare` sí exige vínculo de operador). Es la
+  prueba de que un informe no sustituye a leer: el ejecutor re-verifica cada
+  punto antes de tocar.
+- **Un revisor dio por «apagado hoy» algo encendido en producción** (los filtros
+  de admisión). El estado de los interruptores se lee en
+  `deploy/nas/core.configured.yml`, no en los valores por defecto de `config.py`.
+
+### Medido hoy frente a lo documentado
+
+| Métrica | Decía `CLAUDE.md` | Medido el 2026-12-28 |
+|---|---|---|
+| Radon (`jobhunt_core backend scripts tools`) | 4.087 A · 633 B · 215 C · 22 D · 0 E · 0 F | 4.126 A · 647 B · 213 C · **22 D · 0 E · 0 F** |
+| Peor CC | — | `GastrojobProvider.fetch_new` 30; `evaluate_dev` 28; `TheHubProvider.fetch_new` 27 |
+| `radon mi` de `matching.py` | 0,35 · 2.707 LOC | **0,00** · 2.747 LOC |
+| Suite del BFF | 669 passed · 2 min 40 s | **700 passed, 0 failed** · 10 min 47 s de reloj (2 min 29 s de CPU; el host estaba con carga 7, ver R-43) |
+| Suite del frontend | sin cifra | 118 passed; 5 ficheros no arrancan en local por falta de `jsdom` (el `node_modules` local es de mayo; el CI hace `npm ci`) |
+| Tests del núcleo | 1.785 passed | no ejecutada; 1.396 `def test_` |
+| Cadencias de cosecha | tres (6/12/24 h) | **cuatro**: falta la semanal de 168 h, lunes 23:45 |
+| `beat_schedule`, productores, cabezas alembic, citas de APScheduler, contenedores del supervisor | 15+1 · 43 · `core0066` / `a7c3d9e2f5b1` · 4 · 14 | coinciden |
+| Portfolio backend (radon) | — | 602 A · 97 B · 27 C · 2 D · 0 E/F; alembic con una cabeza |
+| Portfolio frontend | 67 ficheros de test | 66 ficheros, 535 passed; eslint limpio |
+
+### Reglas para quien ejecute un punto
+
+Valen las «Reglas imperativas para el ejecutor» de DT-148 (más abajo en este
+fichero) y las ocho reglas del `PLAN_ACCION_EFICIENCIA_2026-11-26.md`. Lo
+esencial, más lo que añade esta revisión:
+
+1. **Un punto, una rama, un PR.** No mezcles puntos aunque toquen el mismo
+   fichero, salvo donde la guía diga «en el mismo PR».
+2. **Re-verifica antes de tocar.** Los números de línea son de los SHA de
+   arriba y van con «≈»: localiza el bloque por su contenido con `grep -n`. Si
+   el código ya no coincide con lo descrito, anota «NO REPRODUCIDO» con la
+   evidencia y pasa al siguiente; no arregles una variante parecida.
+3. **Primero el test que falla.** Cada corrección lleva un test que está en
+   rojo sin el cambio. Compruébalo deshaciendo el cambio (control negativo). Un
+   control negativo que falla por otra causa no prueba nada: lee el mensaje.
+4. **Cotas antes de tocar:** `grep -n -i "<tema>" docs/COTAS_Y_DECISIONES.md`.
+   Si lo que vas a cambiar es una cota aceptada, detente e informa.
+5. **Mínimo cambio.** Lo que dice la guía y nada más: sin abstracciones, sin
+   ajustes configurables nuevos, sin renombrados de paso. CC ≤ 10 en el código
+   nuevo (`~/.local/bin/radon cc -s -n C <fichero>`).
+6. **Comandos de prueba: los de `CLAUDE.md`, sección «Comandos clave».** La
+   suite del BFF necesita sus cuatro condiciones; la del núcleo, el perfil de
+   desarrollo con la imagen de test. Nunca dos pytest a la vez contra la misma
+   base. Frontend: `cd frontend && npm ci && npx vitest run && npx eslint .`
+   (el `npm ci` es necesario: ver la tabla).
+7. **Producción en sólo lectura** fuera de `scripts/deploy_nas.sh`. Nada de
+   `UPDATE`/`DELETE`/`ALTER` a mano. Las consultas de medición que da cada guía
+   son `SELECT`. No vuelques entornos ni ficheros de configuración: lee nombres
+   de clave o compara huellas.
+8. **Lo que para y pregunta al propietario:** todo punto marcado **[P]**;
+   cualquier borrado de ficheros, tablas, volúmenes o contenedores (lista exacta
+   antes); cualquier cambio de un `.env` o de un compose de producción;
+   introducir un linter, una puerta de CI o una dependencia nuevos; y rotar
+   credenciales (en pausa por decisión del 2026-12-02).
+9. **Orden de despliegue:** núcleo antes que BFF cuando el BFF empiece a USAR
+   algo nuevo del núcleo. El núcleo se despliega fuera de las cosechas y de las
+   citas de 05:20 a 06:40, con 45 min de margen. Después: `docker ps` sin
+   `unhealthy`, los TRES workers del núcleo arriba, `CRITICAL` en sus logs, y
+   `python3 scripts/check_core_release.py`.
+10. **Numeración:** los identificadores son estables y tienen huecos a
+    propósito (no existen `R-41` ni `R-56`; `R-40` está en el bloque 3).
+11. **Cierra el punto aquí:** al terminar, tacha su título (`~~R-nn~~`), y añade
+    una línea con fecha, PR, release desplegada y cómo se verificó. No lo
+    borres ni renumeres.
+
+### Orden recomendado
+
+| Ola | Puntos | Por qué primero |
+|---|---|---|
+| **0 · Medir en producción (sólo lectura, una sesión)** | R-01, R-02, R-03, R-04, R-08, R-42, S-02 | Fijan la gravedad real de lo demás. Sin esto se trabaja sobre suposiciones |
+| **1 · Lo que rompe o pierde datos hoy** | R-01, R-25, R-03, R-04, R-02, S-01, S-12 | Pantalla caída, borrado irreversible de la lista de filtros, corte del `/v1`, vacantes que desaparecen |
+| **2 · Fiabilidad de la cosecha y de las citas** | R-05, R-06, R-10, R-11, R-17, R-18, R-30, R-31 | Arreglos de menos de 30 líneas con test |
+| **3 · Operación** | R-42, R-43, R-44, R-45, R-35, S-03, S-04, S-06 | Copias, CI que no detecta lo que ya nos tumbó, dependencias |
+| **4 · El resto** | Todos los demás `R-nn` y `S-nn` | Por coste creciente; el refactor (R-57) sólo cuando otra tarea abra el fichero |
+
+---
+
+### 1 · Producción: comprobar y arreglar primero
+
+#### ~~R-01~~ · La búsqueda y el detalle de oferta piden el catálogo sin token — CRÍTICA
+
+> **CERRADO 2026-12-29** — PR #122, frontend `point5-28fa9a1`. Producción daba 401 en la búsqueda; `request` manda ya la sesión.
+
+- **Qué:** `jobsApi.search` y `jobsApi.getJob` (`frontend/src/config/api.js` ≈192-205)
+  usan `request`, que no envía `Authorization`. El BFF exige sesión en todo
+  `/api/v1/jobs` desde el 2026-12-09 (`backend/routers/jobs.py` ≈37, commit
+  `12db2a5`, que tocó el router y `App.jsx` pero no `api.js`).
+- **Evidencia:** CONFIRMADO en código; las releases que `deploy/nas/swissjob.configured.yml`
+  declara desplegadas (`point5-b0fdcb1` y `point5-d4a48ee`) contienen las dos
+  mitades. PROBABLE en producción: `/` mostraría «Not authenticated» y
+  `/job/:hash` también, y con el detalle cae el generador de CV y carta.
+  Ningún test lo ve porque todos simulan `jobsApi`.
+- **Cómo abordarlo:**
+  1. Confirma en producción sin tocar nada: cuenta respuestas 401 a
+     `/api/v1/jobs/` en el log del BFF o de nginx desde el 09-12. Si no hay
+     ninguna, averigua qué frontend corre de verdad antes de seguir (la
+     etiqueta del compose puede mentir: H16 en `CLAUDE.md`).
+  2. Test primero, a la altura de `api.js` y no del hook: token en
+     `useAuthStore`, `fetch` simulado, y asevera que la petición de `search` y
+     la de `getJob` llevan `Authorization: Bearer …`. Debe salir rojo.
+  3. Cambia las dos llamadas a `authRequest`. No toques nada más del fichero:
+     `authRequest` ya trae el reintento con refresh.
+  4. Barrido de la misma clase: `grep -n "return request(" frontend/src/config/api.js`
+     y contrasta cada ruta con la dependencia de su router en `backend/routers/`.
+     Sólo `auth/login`, `auth/register` y `auth/refresh` deben quedar sin token.
+  5. Despliega el frontend y comprueba en el navegador `/`, `/job/<id>` y
+     «View details» desde `/match`.
+- **Hecho cuando:** el test nuevo está en verde, el barrido del paso 4 no deja
+  rutas protegidas con `request`, y las tres pantallas cargan en producción.
+- **Lección a anotar al cerrar:** un cambio de autorización en un router se
+  prueba también desde el cliente real, no sólo con el 401 del backend.
+
+#### ~~R-02~~ · Una oferta fusionada desaparece cuando muere la ganadora, aunque la perdedora siga publicada — ALTA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. Medido antes: unas 757 ofertas publicadas de verdad ocultas tras una ganadora muerta (ostjob 603, zentraljob 71, arbeitnow 60, stelle_admin 22, tes 1). `relieve_dead_winners` releva a la ganadora en adelante. **Queda [P]:** recuperar las ya ocultas exige un `UPDATE` manual.
+
+- **Qué:** la fusión deja a la perdedora con `merged_into = ganadora` y su
+  encarnación activa intacta. Las tres ramas del archivado
+  (`jobhunt_core/archive.py` ≈136, ≈221, ≈240) deciden con «sin encarnación
+  activa EN ESA vacante» y filtran `merged_into IS NULL`. Si el portal de la
+  ganadora retira el anuncio, se archiva; la perdedora sigue viva pero oculta,
+  porque todos los lectores exigen `merged_into IS NULL`. La purga tampoco la
+  limpia.
+- **Evidencia:** lógica CONFIRMADA por lectura; magnitud sin medir. Ningún test
+  lo cubre.
+- **Cómo abordarlo:**
+  1. Mide en producción (sólo lectura):
+     `SELECT count(*) FROM vacancies l JOIN vacancies w ON w.id = l.merged_into
+     WHERE w.archived_at IS NOT NULL AND EXISTS (SELECT 1 FROM
+     source_listing_incarnations i WHERE i.vacancy_id = l.id AND i.ended_at IS NULL);`
+     Anota la cifra aquí. Si es 0 hoy, el arreglo sigue valiendo (crece con
+     cada noche de fusión), pero baja a MEDIA.
+  2. `grep -n -i "fusion\|merged" docs/COTAS_Y_DECISIONES.md`: confirma que no
+     hay una cota que acepte esto.
+  3. Test de integración junto a `test_integration_dedup_merge.py`: dos
+     vacantes fusionadas, se cierra la encarnación de la ganadora, corre el
+     archivado, y la ganadora NO debe archivarse mientras la perdedora tenga
+     encarnación activa. **Trampa registrada:** `test_integration_archive.py`
+     ≈329 hereda y sobreescribe `_lock_vacancies`; si mueves ese método, ese
+     test pasa sin probar nada.
+  4. Arreglo mínimo: en las tres ramas, añade `AND NOT EXISTS (SELECT 1 FROM
+     vacancies l JOIN source_listing_incarnations i ON i.vacancy_id = l.id AND
+     i.ended_at IS NULL WHERE l.merged_into = v.id)`. El índice
+     `ix_vacancies_merged_into` ya existe; comprueba el plan con `EXPLAIN`.
+  5. Compromiso que hay que dejar escrito en COTAS: la ganadora conserva el
+     enlace del portal muerto. Promover la encarnación de la perdedora es un
+     segundo paso que NO va en este PR.
+  6. Las ya archivadas por este motivo (la cifra del paso 1) no se reparan
+     solas: propón al propietario la consulta de restauración; es un `UPDATE`
+     manual y necesita su aprobación.
+- **Hecho cuando:** test en verde con control negativo, cota escrita, y la
+  consulta del paso 1 deja de crecer en dos noches seguidas.
+
+#### ~~R-03~~ · Las credenciales del núcleo caducan a 90 días y nada avisa — ALTA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. Las dos credenciales de producción no tienen caducidad; aun así `credentials.check_health` avisa a 21 días.
+
+- **Qué:** `create_credential` pone 90 días (`jobhunt_core/credentials.py` ≈40).
+  `jobhunt.credentials.check_health` sólo alerta de solapes de más de 7 días;
+  no hay aviso de vencimiento próximo. El día 91 todo el `/v1` responde 401 y
+  caen el BFF o el Portfolio de golpe. Las rotaciones están en pausa, así que
+  la fecha llega con más probabilidad.
+- **Cómo abordarlo:**
+  1. **Hoy, sólo lectura:** lista en producción la caducidad de las
+     credenciales vivas de cada consumidor (`scripts/rotate_credential.py`;
+     mira su `--help` para el subcomando de listado, no adivines). Anota aquí
+     la fecha más próxima. **Si faltan menos de 30 días, para y avisa al
+     propietario [P]:** renovar es una rotación y está en pausa por decisión
+     suya; él decide si la hace con solape o amplía la fecha.
+  2. Test: un consumidor cuya credencial viva más duradera caduca en 10 días
+     produce una alerta; uno con otra credencial que caduca en 80 días, no.
+  3. Arreglo: en `active_credential_alerts`, añade la alerta «la credencial
+     viva MÁS DURADERA del consumidor caduca en menos de N días» (constante
+     con nombre, 21 días). La más duradera, no cualquiera: durante un solape la
+     vieja caduca a propósito.
+  4. Comprueba por dónde sale esa alerta: hoy el correo del supervisor está
+     desactivado (R-47). Una alerta que sólo va a un log no avisa a nadie;
+     déjalo dicho en el PR.
+- **Hecho cuando:** el test pasa, y la fecha real de producción está anotada
+  aquí con una decisión del propietario si es próxima.
+
+#### ~~R-04~~ · El filtro de admisión no exime, al descargar, a las vacantes de colegio que sí exime al archivar — ALTA (encendido en producción)
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. La descarga exime ya a las vacantes de colegio. El paso 1 (cuántas se perdieron) no se midió.
+
+- **Qué:** `CORE_ADMISSION_FILTERS_ENABLED` está en `'true'` en
+  `deploy/nas/core.configured.yml`. `archive_filtered` exime las fuentes
+  `swiss_schools_*` y toda vacante con `school_job_details`. `filter_listings`
+  (`jobhunt_core/harvest/admission.py` ≈223) sólo exime por prefijo de fuente, y
+  `kept_listing_ids` (`jobhunt_core/admission_filters.py` ≈300) sólo por estado
+  de usuario. Una vacante de colegio vigilado que llegue por una fuente general
+  (tes, schuljobs, sgis) y case un filtro deja de refrescarse y la cierra D7 o
+  los 120 días: justo lo que la decisión M2 del 26-11 quería evitar.
+- **Cómo abordarlo:**
+  1. Mide: cuántas vacantes activas con `school_job_details` tienen su
+     encarnación activa en una fuente que no empieza por `swiss_schools_` y un
+     título que casa algún patrón vigente (usa la misma regla que `preview`).
+  2. Test de PARIDAD entre los dos caminos: la misma vacante de colegio, por
+     fuente general y con filtro que casa, debe sobrevivir a `filter_listings`
+     igual que sobrevive a `archive_filtered`.
+  3. Arreglo: que `kept_listing_ids` añada con `OR` la exención de colegio que
+     el módulo ya tiene escrita (el fragmento `EXISTS (SELECT 1 FROM
+     school_job_details …)`, ≈87). Reutiliza ese fragmento; no lo copies.
+  4. Anota, sin arreglarlo aquí, la segunda asimetría: al descargar se casa
+     contra el título crudo del extractor y al archivar contra
+     `content->>'title'` normalizado. Si el test de paridad la hace visible con
+     un caso real, es un punto nuevo.
+- **Hecho cuando:** paridad en verde con control negativo y desplegado el núcleo.
+
+---
+
+### 2 · Núcleo — cosecha
+
+#### ~~R-05~~ · `stelle_admin` se declara exhaustivo sin comprobar que vio lo que el portal anuncia — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`.
+
+- **Qué:** el fin del barrido es `(page + 1) * PAGE_SIZE >= announced`
+  (`harvest/providers/native_stelle_admin.py` ≈263): aritmética sobre lo PEDIDO.
+  Simulado con un servidor que recorta `limit`: 231 vistas de 431 anunciadas y
+  `exhaustive=True`. Tres barridos así y `close_disappeared` cierra unas 200
+  vacantes federales vivas.
+- **Cómo abordarlo:** test con `httpx.MockTransport` que devuelve páginas
+  recortadas (rojo: `exhaustive` debe ser `False`). Arreglo de una línea:
+  `exhaustive = exhausted and (not announced or seen >= announced)`, donde
+  `seen` es lo realmente recibido. Lee antes la cota ≈558 de COTAS («portal
+  exhaustivo que trunque en silencio»): no es lo mismo, aquí el barrido tiene
+  los dos números en la mano; añade una frase a la cota para que no se
+  confundan. Repasa los otros productores `exhaustive` (arbeitnow, chmedia,
+  swissdevjobs, tes): se revisaron y se apoyan en una señal real de fin, no
+  los toques.
+
+#### ~~R-06~~ · Un bloqueo del portal se reintenta a los 120 s y cuenta doble en el kill-switch — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`.
+
+- **Qué:** un 403/429/503 o `SoftBlocked` hace que `run_scope` registre el
+  bloqueo y devuelva `status="error"`; `run_scope_task`
+  (`jobhunt_core/tasks/harvest.py` ≈96-99) reintenta a los 120 s sin mirar por
+  qué. Efectos: se vuelve a golpear a un portal que acaba de decir «para» (la
+  lección de memoria del agente: `native-harvest-cutover`: los bloqueos eran nuestro patrón de
+  petición), y `consecutive_blocks` sube 2 por ventana, con lo que el umbral
+  de 3 se alcanza en el primer intento de la ventana siguiente.
+- **Cómo abordarlo:** test que lance la tarea con un proveedor que devuelve 429
+  en la página 1 y asevere que NO se llama a `self.retry` y que el contador
+  sube 1. Arreglo: añade `blocked_with` a `ScopeRunResult` (informado por el
+  runner donde ya registra el bloqueo) y no reintentes cuando venga informado.
+  Actualiza el comentario de `config.py` ≈108-116, que documenta el doble
+  conteo sólo para `consecutive_failures`. Tras desplegar, vigila que ningún
+  scope se apague por un único episodio.
+
+#### ~~R-07~~ · El backoff real dura siempre una ventana más que el declarado — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`.
+
+- `tasks/harvest.py` ≈253-261 y ≈344: el despacho corre a hora fija y
+  `last_attempt_at` es posterior al despacho anterior, así que en la ventana
+  que cae exactamente N horas después lo transcurrido es menor que N. 12 h se
+  vuelven 18 h en fuentes de 6 h. **Guía:** hazlo DESPUÉS de R-06 (cambia la
+  cuenta de intentos). Test con reloj inyectado; arreglo: restar una tolerancia
+  con nombre (15 min) al comparar. No cuentes ventanas: es más código.
+
+#### ~~R-08~~ · Una oferta cuya URL ya «pertenece» a otro slot de la misma fuente se salta para siempre, sin señal — MEDIA (PROBABLE)
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. Medido: 5-13 saltos por ventana. Se cuentan y alertan; no se cambia la identidad.
+
+- **Qué:** `harvest/sink.py` ≈402-444, `uq_listing_source_url`. La colisión sólo
+  deja un `logger.warning`; no hay contador ni alerta, ni test de esa rama.
+- **Cómo abordarlo:** **mide antes de escribir código:** cuenta
+  `saltado (URL normalizada` en los logs de `swissjob-core-harvest-worker-r5`
+  por fuente y día. Si es despreciable, cierra el punto como cota con la cifra.
+  Si no: contador `url_conflicts` en el cursor del run y alerta por proporción
+  en `harvest/health.py`, con el mismo patrón que ya usa `invalid`. Liberar la
+  URL del slot sin encarnación activa es un segundo paso con diseño propio; no
+  lo improvises.
+
+#### ~~R-09~~ · Dos vacantes con el mismo título en un colegio vigilado se pisan en `school_job_details` — MEDIA (PROBABLE)
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. No se midió cuántos casos había en producción.
+
+- `jobhunt_core/school_ingest.py` ≈396-401 y ≈426-441: la rama
+  `metadata->>'title' = :title` existe para las filas heredadas, pero también
+  casa una fila nativa de otra vacante; A y B se quitan la fila en cada
+  cosecha y B nunca genera observación ni aviso. **Guía:** test con dos
+  listados del mismo título en el mismo colegio (rojo: deben quedar dos filas).
+  Arreglo: limita la rama de título a filas sin `source_ref` nativo. Mide en
+  producción cuántos pares hay hoy antes de decidir si urge.
+
+#### ~~R-10~~ · `apply_filters` sólo se encola desde el `PUT` y sólo si la lista cambió — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`.
+
+- **Qué:** `jobhunt_core/api/v1_admission.py` ≈86-90 encola tras el commit;
+  `tasks/admission.py` tiene `max_retries=1` y no está en el beat. Si el broker
+  falla o la tarea agota su reintento, la lista queda declarada y sin aplicar,
+  y repetir el `PUT` da `added=0, removed=0` y no reencola. Un filtro quitado no
+  restaura lo suyo y esas vacantes quedan archivadas para siempre.
+- **Cómo abordarlo:** la tarea es idempotente, así que lo más corto es encolar
+  SIEMPRE en el `PUT`. Test: dos `PUT` idénticos encolan dos veces. No añadas
+  una cita al beat salvo que el propietario la pida: cambia la cuenta de
+  `beat_schedule` que documenta `CLAUDE.md`.
+
+#### ~~R-11~~ · Restaurar un filtro puede acabar en purga — BAJA (PROBABLE)
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`.
+
+- `admission_filters.py` ≈279-289 reabre encarnaciones con el `last_seen_at`
+  antiguo. Si D7 corre antes que la siguiente cosecha de esa fuente, las cierra
+  por ausencia con `archived_reason` NULL y la purga las borra a las 24 h.
+  **Guía:** test que restaura y a continuación corre `close_disappeared`.
+  Arreglo: sellar `last_seen_at = clock_timestamp()` al reabrir. En el mismo PR
+  que R-10 si se quiere: tocan el mismo flujo.
+
+#### ~~R-12~~ · La purga sigue pagando dos comprobaciones de clave foránea sin índice — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`, migración `core0067`. La purga tardaba 43-68 s antes del índice.
+
+- **Qué:** con plan genérico, `source_listing_incarnations WHERE vacancy_id = $1`
+  y `vacancies WHERE primary_incarnation_id = $1` no tienen índice utilizable
+  (los que hay son parciales). Explicaría los ~2 min 10 s por lote, 22 de los
+  30 min del límite.
+- **Cómo abordarlo:**
+  1. La base local está en `core0057`: súbela a la cabeza antes de medir nada
+     (ver R-43).
+  2. Reproduce los planes: `PREPARE` + `SET plan_cache_mode = force_generic_plan`
+     + `EXPLAIN EXECUTE`. Los triggers de integridad usan esa forma.
+  3. `core0067` con los dos índices completos, siguiendo el patrón de
+     `core0065`/`core0066`. Lee A-24 de la auditoría del 02-11 (índices sin
+     `CONCURRENTLY` y un `lock_timeout` que no hace lo que dice) antes de
+     escribirla, y la lección del 16-12: el inventario parte de las tablas que
+     SE BORRAN y mira quién las referencia, nivel por nivel.
+  4. Actualiza la cabeza y la cadena en `CLAUDE.md`.
+  5. Tras desplegar, compara el tiempo por lote en el log de `core-ops-worker`.
+- **Hecho cuando:** el lote baja de forma medida, o se demuestra que no eran la
+  causa (y entonces se retira la migración antes de fusionar).
+
+#### ~~R-13~~ · El escaneo de duplicados usa una ventana fija de 26 h — MEDIA (PROBABLE)
+
+> **CERRADO 2026-12-29** — sin cambio de código: ampliar la ventana a 50 h duplicaba el coste nocturno para un caso con 0 noches saltadas medidas. Es una cota (`COTAS_Y_DECISIONES.md` §S).
+
+- `tasks/maintenance.py` ≈119-121 y ≈261-273. Una noche saltada
+  (`saltada_cosecha_en_curso`) deja sin escanear lo creado entre 50 h y 26 h
+  antes. **Guía:** cuenta primero cuántas noches se han saltado en el log. Lo
+  más barato es subir la ventana a 50 h en `config.py` (el `ON CONFLICT` lo
+  hace idempotente); mide el coste de la pasada en local antes. Guardar el
+  `window_end` de la última pasada completa es mejor, pero es estado nuevo:
+  sólo si la ventana de 50 h resulta cara.
+
+#### ~~R-14~~ · Retención y restos de la cosecha — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. `embedding.run_pending` y `matching.run_profile` se conservan a propósito (§S de las cotas).
+
+- `harvest_runs` y `source_harvest_runs` crecen sin retención (~50.000
+  filas/año) y cada despacho hace `MAX(started_at) GROUP BY scope_id` sobre la
+  tabla entera → añadirlas a `retention.py` (90 días) con su test.
+- `registry._altas_exact_match` ha derivado de `_PROVIDERS` (faltan
+  `financejobs` e `irishjobs`; hoy sin efecto) → test
+  `set(_PROVIDERS) <= set(_altas_exact_match())` o reducir la tabla a las dos
+  fuentes no nativas.
+- Sin llamador: `native_myscience._records`, `MAX_TAGS_PER_JOB`
+  (`native_jobscout24.py`). Regla 4 de DT-148 antes de borrar.
+- **Absorbe #71** (tareas sin llamador: `embedding.run_pending`,
+  `matching.run_profile`, `ping`; `harvest.run_all` se conserva) y **#70**
+  (`orjson`, `weights_used`): **[P]**, la propuesta registrada es borrar tres
+  tareas y `orjson`. Quitar `orjson` reconstruye la capa pip del BFF: compara
+  `pip list` antes de desplegar (memoria del agente: `kombu-sin-fijar-caida-2026-11-26`).
+- **Sigue abierto de antes:** D9 (`SoftTimeLimitExceeded` reintentable, sin
+  cambios por decisión); no se analizó qué pasa cuando salta dentro de
+  `asyncio.run` en productores sin presupuesto propio (jobscout24,
+  dynamitejobs, colegios). DT-146 gates 3-4 de JSearch: sólo comprobables con
+  la próxima cosecha, mirando el log ese mismo día. Permiso de Jobgether **[P]**.
+
+---
+
+### 3 · Núcleo — matching, datos y migraciones
+
+#### R-15 · Unas 1.800 líneas sólo sirven a políticas de matching inactivas — DECISIÓN [P] antes de DT-148 D1
+
+- `matching.py` ≈64-1073 y ≈1139-1250 (RRF híbrido, léxicos, cross-encoder),
+  `cross_encoder.py`, `ce_runtime.py`, `materialization.py`,
+  `tasks/materialize.py`; la cita `matching-materialize-ce` de las 06:15 es un
+  no-op. Es una estimación por rangos, no función a función.
+- **Guía:** no toques nada sin decisión. Prepara para el propietario un
+  inventario exacto (función por función, con llamadores) y tres opciones:
+  conservar como está, sacar a `tools/` como laboratorio, o retirar. **Partir
+  `matching.py` (D1) antes de decidir esto duplica el trabajo.** Los tests del
+  gate dependen de `dev_eval` (OJO 4 de `CLAUDE.md`) y de
+  `shadow.metrics._dcg` (memoria del agente: `matching-gate-metric-lesson`): cualquier retirada
+  los conserva. **Absorbe** DT-148 D1, D2 y D6, y #100.
+
+#### ~~R-16~~ · Restos de la traducción de fondo y transacción abierta durante Groq — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`.
+
+- `POST /v1/title-translations` mantiene la transacción abierta durante las
+  llamadas a Groq (`title_translation.py` ≈362-372, hasta 2 × 25 s) y dos
+  peticiones simultáneas gastan cuota doble.
+- Sin uso tras retirar la tarea de fondo: `title_translation.needs_translation`,
+  la columna `priority` y sus dos índices parciales,
+  `saved_search_query.matching_vacancies` (sólo tests),
+  `MATERIALIZE_BUDGET_SECONDS`.
+- **Guía:** con el uso actual (un botón, un usuario) el riesgo es bajo; hazlo
+  sólo si otra tarea abre el fichero. Quitar la columna es una migración: una
+  sola, junto con la guarda de R-12/R-40.
+
+#### ~~R-40~~ · Los downgrade de `core0060` a `core0064` no llevan guarda de datos — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`.
+
+- `core0062` hace `DROP TABLE title_translations` (traducciones pagadas con una
+  cuota de 100 peticiones/día) y `core0064` borra `archived_reason` (tras bajar
+  y subir, lo archivado por filtro se purga sin gracia). Las migraciones
+  aplicadas son inmutables: **la guarda va en la PRÓXIMA migración que toque
+  esas tablas**, con el patrón `RAISE EXCEPTION` de `core0046`-`core0050`.
+  Recuerda que el orden real es 0059→0062→0061→0060→0063.
+
+---
+
+### 4 · BFF
+
+#### ~~R-17~~ · La gracia del refresh cubre UNA pestaña rezagada; con tres cae la familia — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`.
+
+- **Qué:** `_en_ventana_de_gracia` (`backend/services/token_store.py` ≈106-117)
+  exige que el sucesor DIRECTO siga sano. Con rt1 en tres pestañas: A canjea y
+  obtiene rt2; B presenta rt1 en gracia y `_continuar_cadena` canjea rt2 y
+  emite rt3; C presenta rt1, su sucesor rt2 ya está revocado, no hay gracia, y
+  `revocar_familia` echa a las tres con «token reutilizado». Es el logout
+  sorpresa que A-12 dio por cerrado.
+- **Bug adyacente, mismo PR:** ≈142 llama
+  `revocar_familia(db, punta.family_id if punta else user.id)`: pasa un id de
+  usuario como id de familia y no revoca nada. Debe ser la familia de la fila
+  presentada.
+- **Cómo abordarlo:** amplía `backend/tests/test_refresh_rotation.py` con TRES
+  canjes del mismo token dentro de la gracia (rojo: el tercero da 401). En la
+  gracia, sigue `replaced_by` hasta la punta con un bucle acotado (constante
+  con nombre) y valida la punta. **No relajes la señal de robo:** un token
+  presentado FUERA de la ventana sigue tumbando la familia; añade ese caso al
+  test para fijarlo. Verifica en producción como se hizo con T9: tres pestañas
+  tras despertar el portátil.
+
+#### ~~R-18~~ · Las citas de 6 h usan `IntervalTrigger` y su reloj se reinicia con cada arranque o relevo de líder — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`.
+
+- `backend/services/scheduler.py` ≈158 y ≈166 (salud de watchlist y alerta de
+  profesor). Sin `next_run_time`, la primera ejecución es «arranque + 6 h», y
+  `_leader_step` rearma todo ante cualquier hipo de Redis. Con despliegues
+  frecuentes, las dos tareas pueden no correr nunca, en verde. Mismo patrón que
+  DT-148 A1.
+- **Cómo abordarlo:** `CronTrigger(hour="*/6", minute=<fijo>, timezone="Europe/Zurich")`
+  en las dos, con minutos distintos entre sí y lejos de las 03:45. Test:
+  `setup_schedules()` y aseverar el tipo de disparador de cada job. La de 5 min
+  (`IntervalTrigger(minutes=5)`) se queda: el retraso máximo es 5 min. Si
+  `SCHEDULER_TEACHER_ALERT_INTERVAL_HOURS` deja de usarse, retíralo de
+  `Settings` y regenera `.env.prod.example` con `backend/scripts/gen_env_example.py`.
+
+#### ~~R-19~~ · `routers/documents.py` es el último lector de `jobs` y `match_results`, y lee vacío para todo lo posterior al corte — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`. `jobs` ya no la lee nadie; `match_results` conserva un lector (habilidades de lo anterior al corte). Retirar las tablas es **[P]**.
+
+- **Qué:** ≈102-106 (`select(Job)` para referencias de 32 caracteres o menos) y
+  ≈242-252 (`select(MatchResult)`). Una referencia de 32 hex posterior al
+  11-10-2026 da 404 (las ofertas de colegio viajan con ese tipo de referencia),
+  y `matching_skills`/`missing_skills` son siempre `None` para UUID del núcleo,
+  así que el prompt dice «Not analyzed» aunque el feed sí trae esas skills.
+- **Cómo abordarlo:** test con una referencia de colegio de 32 hex que hoy da
+  404. Pasa TODA referencia por `CoreCatalog.get()` (ya resuelve por
+  `/listing-references`), y saca las skills del feed en vez de `MatchResult`.
+  Con eso `jobs` y `match_results` quedan sin lector: comprueba con
+  `grep -rn "select(Job\|select(MatchResult" backend --include='*.py'`.
+  **Retirar los modelos y las tablas es un segundo PR y es [P]** (borrado de
+  datos; `jobs` es un archivo). **Absorbe** la parte de #72 y de DT-148 que
+  mantenía vivas las dos tablas.
+
+#### ~~R-20~~ · `_etag_cache` guarda cuerpos crudos y ahora también por texto libre — BAJA (ha empeorado)
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`.
+
+- `backend/services/matching/core_client.py` ≈1002 y ≈1053: desde #101 la clave
+  incluye `q` y una búsqueda pide `limit=500` con descripción completa; hasta
+  512 páginas así por proceso, con `mem_limit: 1536m`. Contradice el comentario
+  «la búsqueda va al core sin caché» de `routers/match.py`.
+  `services/catalog/core_client.py` ≈59 tiene el mismo patrón.
+  **Guía:** no guardar si hay `q`; `_recortado(body)` para el resto. Test: tras
+  N búsquedas distintas el tamaño de la caché no crece. **Absorbe** ese punto
+  de #64 y de DT-148 E7.
+
+#### ~~R-21~~ · Una invalidación convierte en 503 las lecturas en vuelo del mismo perfil — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`.
+
+- `core_client.py` ≈1025: un «me interesa» mientras el feed o el calentador
+  están a mitad de petición lanza `CoreUnavailableError`. **Guía:** reintentar
+  UNA vez la página en vez de fallar; test que invalida a mitad de recorrido.
+  Respeta los invariantes 1-6 de «Rendimiento del feed» en `CLAUDE.md`, en
+  particular que `_feed_verified_at` sólo se sella al confirmar la versión.
+
+#### ~~R-22~~ · Groq sin timeout propio y cliente nuevo por petición — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`.
+
+- `backend/services/groq_service.py` ≈70-80: `Groq(api_key=…)` usa el timeout y
+  los reintentos del SDK; `letter_generator` corta a los 30 s con `wait_for`,
+  pero el hilo sigue ocupado en el threadpool que comparte con bcrypt.
+  **Guía:** `Groq(api_key=…, timeout=30, max_retries=0)`; comprueba los valores
+  por defecto de la versión fijada en `constraints.txt` antes de afirmar nada
+  en el PR. Un cliente por proceso en vez de por petición. **Absorbe #59 (R13).**
+
+#### ~~R-23~~ · Menores del BFF — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`.
+
+- `services/matching/cache_bus.py` ≈72-97: no cierra el `pubsub` al reintentar
+  (una conexión filtrada por cada corte de Redis).
+- `tasks/watchlist_tasks.py` ≈212-236: el cliente Redis síncrono no se cierra
+  si falla `_notify_users` (el patrón que A-46 arregló en `alert_tasks`).
+- `services/profile_erasure.py` ≈204: un solo `erasure_identity_conflict`
+  aborta `reconcile_replica` entero en cada pasada; los recibos posteriores no
+  se reconcilian nunca → procesar por recibo y seguir.
+- `tasks/language_tasks.py` ≈43-50: ~25 s de detección con la transacción abierta.
+- `routers/profile.py` ≈215: el 422 devuelve el texto de la excepción del
+  parser → mensaje fijo y la excepción al log.
+- **Test que no prueba lo que dice:** `backend/tests/test_watchlist_native.py`
+  ≈206-214 usa un Redis falso `async` donde el código es síncrono; `not
+  <coroutine>` es siempre falso y la rama de notificación nunca se ejecuta
+  (de ahí dos de los cuatro warnings de la suite). Arréglalo ANTES de tocar
+  `watchlist_tasks.py`. `_core_watchlist_health` está anotada `-> list[...]` y
+  devuelve una tupla.
+- **Guía común:** cada uno es un PR de pocas líneas con su test; no los juntes
+  con arreglos de otro bloque.
+
+#### ~~R-24~~ · Celery sin `task_ignore_result` ni límite de memoria — BAJA (era #60)
+
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`.
+
+- **Guía:** `task_ignore_result=True` donde nadie lee el resultado (comprueba
+  con `grep -rn "\.get(\|AsyncResult" backend jobhunt_core --include='*.py'`),
+  y `worker_max_memory_per_child` con una cifra MEDIDA en el NAS, no estimada.
+  El cambio de arranque del worker toca el compose de producción: **[P]**.
+
+---
+
+### 5 · Frontend de SwissJob
+
+#### ~~R-25~~ · Añadir o quitar un filtro compartido puede borrar todos los demás — ALTA (con la purga encendida)
+
+> **CERRADO 2026-12-29** — PR #122, frontend `point5-28fa9a1`.
+
+- **Qué:** `SharedFilterPreview.jsx` ≈30-40 declara la lista ENTERA como
+  `[...current, trimmed]`, con `current = filtersQuery.data?.filters ?? []`. El
+  botón se desactiva con `isLoading` pero no con `isError`: si el GET falla y el
+  preview funciona, se envía `[trimmed]` y el servidor retira todos los filtros,
+  para todos los perfiles. Con dos usuarios, la copia en caché (2 min) pisa lo
+  que añadió el otro. `SharedFiltersPanel.remove` (≈31-34) tiene lo mismo. Lo
+  amortiguan la ventana de 24 h y R-10/R-11, que hoy no garantizan la vuelta.
+- **Cómo abordarlo:** test: con la consulta de la lista en error, el botón está
+  desactivado y no se llama al `PUT`. Arreglo mínimo: desactivar con
+  `!filtersQuery.isSuccess` y hacer `await refetch()` justo antes de declarar,
+  en los dos componentes. La solución de fondo (alta/baja de UN patrón o un
+  `If-Match`) va con S-12 y necesita cambio en el núcleo: no la mezcles aquí.
+
+#### ~~R-26~~ · En `/match`, descartar y pulsar «Next» se salta ofertas — MEDIA (PROBABLE)
+
+> **CERRADO 2026-12-29** — PR #122, frontend `point5-28fa9a1`.
+
+- `hooks/useMatch.js` ≈102-110 y ≈138-160; `MatchPage.jsx` ≈564-582. Tras
+  descartar k ofertas la página en caché queda con 50−k filas y no se invalida;
+  «Next» pide `offset + 50`, pero la lista del servidor se corrió k posiciones.
+  **Guía:** reprodúcelo primero con un test de hook (descarta 3, pide la página
+  siguiente, comprueba el `offset`). En modo facetas, invalida
+  `["match-results"]` tras descartar. El motivo de A-52 para no invalidar era el
+  respaldo de 3.000 filas: mantén ese camino sin invalidar. El mismo problema
+  ya está resuelto en `useJobSearch.js` (#102): copia ese criterio.
+
+#### ~~R-27~~ · El buscador de `/match` se desmonta mientras se teclea — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, frontend `point5-28fa9a1`.
+
+- `useMatchFacets(q)` cambia de clave con cada `q` y no tiene `placeholderData`;
+  `facetsEnabled` pasa a `false` y desaparecen el `<Input>` (pierde el foco),
+  las métricas y la lista. **Guía:** `placeholderData: keepPreviousData` en
+  `useMatchFacets` y `useMatchResults`. **Trampa A-01:** no leas
+  `facetsQuery.data.*` dentro de un array de dependencias; ejecuta
+  `MatchPage.firstrender.test.jsx` después. Comprueba en el navegador que se
+  puede teclear una frase entera sin perder el foco.
+
+#### ~~R-28~~ · El cierre de sesión en otra pestaña no vacía la caché — MEDIA
+
+> **CERRADO 2026-12-29** — PR #122, frontend `point5-28fa9a1`.
+
+- `stores/authStore.js` ≈48-55 y ≈90-94; `hooks/useAuth.js` ≈95-124. El evento
+  `storage` sólo rehidrata tokens. Si A sale en la pestaña 1 y B entra en la 2
+  antes de 2 min, B ve perfil, matches y guardados de A, y «Save» en
+  `ProfilePage` escribiría el perfil de A sobre el de B. Es la misma clase que
+  A-28 y DT-148 A6, por el tercer camino.
+- **Guía:** en `manejarCambioDeAlmacen`, si el token cambia o desaparece, llama
+  a `vaciarEstadoDeSesion()` y `setUser(null)`; y `qc.clear()` en el `onSuccess`
+  del login y del registro. Test: simula el evento `storage` y asevera que la
+  caché queda vacía. Busca los otros caminos de la clase:
+  `grep -rn "setAuth\|setUser" frontend/src`.
+
+#### ~~R-29~~ · Menores del frontend — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, frontend `point5-28fa9a1`.
+
+- Mutaciones sin superficie de error: `SavedSearchesPage.jsx` ≈43-50 («Run now»
+  con `mutateAsync` sin `catch` deja una promesa rechazada sin capturar),
+  pausar, borrar y crear; `FiltersPage.jsx`; `DocumentGenerator.jsx` ≈105-123.
+  Registrado en la auditoría del 02-11 (≈997) y sin corregir.
+- `utils/sanitizeHtml.js` ≈14 permite `class` en HTML de ofertas (con Tailwind
+  admite `fixed inset-0 z-50`) → quitar `class` para descripciones.
+- `nginx.conf` ≈26: la `location ~*` de extensiones estáticas gana a
+  `location /api/` → `location ^~ /api/`; y `immutable` cae sobre `/vite.svg`,
+  que no lleva hash.
+- `NotificationBell.jsx` ≈77: `role="menu"` sin `menuitem` ni flechas; ≈135 un
+  texto en español en una interfaz en inglés.
+- Restos: `src/i18n/` vacío, `src/assets/react.svg`, `README.md` de plantilla.
+- `api.js` ≈36-47: si el llamador trae `signal` y no existe `AbortSignal.any`,
+  la petición queda sin techo (hoy nadie pasa `signal`).
+- **Absorbe** DT-148 C8 y D7 y **#72** (camino `limit=3000`: sigue siendo el
+  respaldo de `/match/facets`; no se retira mientras los cinco agregados no
+  estén en el servidor).
+
+---
+
+### 6 · ReactPortfolio
+
+Los puntos de este bloque se ejecutan en sus repos
+(`/home/lothar/Public/ReactPortfolio/backend` y `…/frontend`), con sus
+`CLAUDE.md`, y se cierran TAMBIÉN en su `DEUDA_TECNICA.md` con el identificador
+de aquí. Su frontend se despliega con el push a `main` (Cloudflare Pages): sin
+push no hay despliegue, y el despliegue no espera al CI.
+
+#### ~~R-30~~ · Un refresco solapado tumba el panel a la pantalla de error y no se recupera — ALTA
+
+> **CERRADO 2026-12-29** — Portfolio frontend PR #4, publicado en Cloudflare Pages.
+
+- **Qué:** `useAuthenticatedQuery.refetch` (`frontend/src/hooks/useAuthenticatedQuery.js`
+  ≈42-66) devuelve `null` tanto si la petición FALLA como si queda SUPERADA por
+  otra más nueva. `fetchCritical` (`useDashboardData.js` ≈56-88) lee ese `null`
+  como fallo y pone `error`; `DashboardPage` desmonta el panel entero, y con él
+  `useSSEEvents`, así que nada dispara otro refresco. Reproducido con un test
+  contra el hook real; bajo `StrictMode` deja `error` en cada montaje.
+- **Cómo abordarlo:** test: carga lenta + evento `dashboard-data-stale`; al
+  resolver la carga vieja, `stats` debe seguir siendo el nuevo y `error` `null`.
+  Arreglo: una generación propia en `fetchCritical` que no confirme nada
+  (`setStats`, `setError`, `setWarnings`, `setLoading`) si no es la vigente: la
+  regla de «generation guard» ya está escrita en `frontend/CLAUDE.md`. No
+  cambies el contrato de `refetch`: lo usan más hooks. Comprueba con
+  `npm run dev` que el panel carga (hoy debería salir siempre el error).
+
+#### ~~R-31~~ · «Actualizar colegios» responde 409 para todos los colegios — MEDIA
+
+> **CERRADO 2026-12-29** — Portfolio backend PR #28, `board-c7b4de0`.
+
+- `backend/services/schools_core.py` ≈34-41 y ≈285: `_HARVEST_SOURCE_BY_SCHOOL`
+  tiene los seis ids cortos y DT-206 los renombró a slugs largos y dio de alta
+  seis más. Los tests usan `external_ref: "zis"` y por eso están en verde.
+  **Guía:** confirma primero los slugs reales de los monitores en producción
+  (sólo lectura). Mejor que ampliar la tabla: pedir al núcleo el productor de
+  cada monitor, si el `/v1` ya lo expone (míralo en
+  `jobhunt_core/api/`; si no lo expone, amplía la tabla y deja un `yagni:`).
+  Test con los slugs reales. La cosecha programada no está afectada.
+
+#### ~~R-32~~ · La primera apertura diaria del panel de fuentes se calcula en línea, en el proceso `api` — MEDIA
+
+> **CERRADO 2026-12-29** — Portfolio backend PR #28, `board-c7b4de0`. La copia del panel puede servir datos de hasta 7 días mientras se recalcula.
+
+- `backend/services/job_sources_feed.py` ≈40-55 y ≈233-250;
+  `backend/app/scheduling.py` ≈245-252. La copia caduca a las 2 h, la demanda a
+  las 6 h, y sin demanda el worker duerme la hora entera: tras una noche,
+  `servir()` recorre las 20 fuentes dentro de la petición, sin exclusión entre
+  concurrentes. Es el bloqueo que motivó `PROCESS_ROLE`.
+  **Guía:** TTL de la copia mayor que la ventana de demanda (ya se sirve fechada
+  con `computed_at`) y que el worker mire la demanda cada 1-2 min cuando no la
+  hay. **Absorbe #65** (caché fría sin exclusión, límite de `chat_analytics`,
+  sólo se resumen las 50 primeras ofertas).
+
+#### ~~R-33~~ · Los topes de Groq del Portfolio no casan con la cuota de la clave compartida — MEDIA (PROBABLE)
+
+> **CERRADO 2026-12-29** — Portfolio backend PR #28, `board-c7b4de0`. Topes: 40 chats y 40 resúmenes al día.
+
+- `backend/routers/chat.py` ≈76 (`CHAT_DAILY_CAP = 500`) y
+  `backend/services/enrichment.py` ≈55-58 («~230 resúmenes al día»), contra 100
+  peticiones/día por modelo medidas el 16-12 (memoria del agente: `cuotas-ia-groq-compartida`).
+  `daily_budget.consumir` cae a memoria por proceso sin Redis, así que el tope
+  se duplica entre contenedores.
+  **Guía:** mide antes: lee `x-ratelimit-remaining-requests` y
+  `x-ratelimit-limit-requests` de `gpt-oss-120b` y `gpt-oss-20b` en una llamada
+  real. Fija los topes por debajo de lo medido, reservando margen para el
+  respaldo de documentos, y corrige los docstrings. **Absorbe #80** (techos
+  `yagni:`: «9.600 traducciones/día» no se corresponde con el límite medido).
+
+#### ~~R-34~~ · No hay señal de vida de los bucles del worker — MEDIA
+
+> **CERRADO 2026-12-29** — Portfolio backend PR #28, `board-c7b4de0`.
+
+- `backend/routers/health.py` ≈58-64: el healthcheck del worker es `GET /health`
+  (sólo prueba que uvicorn responde) y `/health/deep` informa `armed` a partir
+  del ajuste, también en el rol `api`. `process_role` vale `all` por defecto: un
+  contenedor sin la variable duplicaría informe diario y gasto de Groq.
+  **Guía:** que `run_periodic` escriba `loop:<nombre>:last_ok` en Redis y
+  `/health/deep` lo lea y marque rancio pasado 2× su intervalo. Cambiar el
+  valor por defecto de `process_role` es cambio de comportamiento: propónlo
+  aparte.
+
+#### ~~R-35~~ · El backend del Portfolio repite la configuración que tumbó los workers de SwissJob — MEDIA
+
+> **CERRADO 2026-12-29** — Portfolio backend PR #28, `board-c7b4de0`. FastAPI se queda en 0.117: desde 0.118 el SSE retendría una conexión de BD por panel abierto.
+
+- Su `Dockerfile` instala `requirements.txt` sin `constraints.txt`: flotan
+  `pydyf`, `tinycss2`, `fonttools`, `Pillow`, `cffi` (la pila de WeasyPrint;
+  rompería `/cv/pdf`, que es público). Su CI no construye la imagen, no pasa
+  linter y prueba en SQLite.
+- **Guía:** genera `constraints.txt` DESDE LA IMAGEN DESPLEGADA (el
+  procedimiento está en la cabecera de `jobhunt_core/constraints.txt`) y úsalo
+  con `-c` en el Dockerfile y en el CI; compara `pip list` antes y después.
+  Añade `docker build` al CI. El linter en el CI es una herramienta nueva:
+  **[P]**. **Absorbe #93** (suite en SQLite frente a PostgreSQL: lo que queda
+  es desatar `conftest.py` de SQLite; es grande, plantéalo aparte).
+
+#### ~~R-36~~ · Menores del backend del Portfolio — BAJA
+
+> **CERRADO 2026-12-29** — Portfolio backend PR #28, `board-c7b4de0`. Las entregas nunca intentadas no se purgan.
+
+- `services/school_alert.py` ≈90-170: si el correo sale pero `store.notified()`
+  falla, el mismo correo sale cada 30 min durante 7 días → `try/except` por
+  oferta y contador de intentos.
+- `services/document_cleanup.py` ≈60-72: sólo borra las entregadas; una
+  operación que supera las 23 h queda para siempre con el CV generado →
+  purgar también las caducadas sin entregar.
+- Sin llamador: `CoreSchools.observe` y `.by_id`, `KIND_TITLE_EN`/`KINDS`,
+  `ROUTING_CACHE_TTL_SECONDS`. Docstrings obsoletos en
+  `matching/core_client.py` y `match_feed.py`.
+- **Absorbe #79 [P]** (tabla `jobhunt_routing`, `stash@{0}`, ramas fusionadas).
+
+#### ~~R-37~~ · Menores del frontend del Portfolio — BAJA
+
+> **CERRADO 2026-12-29** — Portfolio frontend PR #4, publicado en Cloudflare Pages. Siguen abiertas sus decisiones [P] (DT-216, SEO, three.js, móvil, remoto del repo raíz).
+
+- `hooks/useAnalysisRun.js` ≈24-48 no ata la respuesta a quien la lanzó (falta
+  el contador de generación del resto de hooks); `useAIJobMatch.js` ≈46-55
+  aplica las traducciones sin comprobar la página que las pidió.
+- `index.html`: `<html lang="en">` y CV en inglés, pero `meta description`,
+  `og:description` y `og:locale=es_ES` en español → es la misma decisión que
+  DT-216 **[P]**.
+- 3 MB de bundles de three.js en `public/build/` y `public/jsm/` sin ninguna
+  referencia, protegidos por una excepción del `.gitignore` → borrado: **[P]**.
+- Pines: `vite` 7.1.7 → 7.3.8, `vitest` → 4.1.12 (ver S-06); `i18next` 27 es
+  salto mayor, aparte. `ja.json` tiene una clave menos que `en.json`.
+- **Sigue abierto de antes, todo [P]:** #83 (DT-216, idiomas sin URL ni
+  `hreflang`), #84 (CLS de escritorio 1,8), #85 (validar SEO en Search
+  Console), #86 (confirmar en móvil DT-208 a DT-210), #87 (rediseño móvil con
+  prototipo aprobado), #99 (remoto del repo raíz).
+
+#### ~~R-38~~ · Gestión de ofertas en el Portfolio (M4) — PENDIENTE (era #101-#107)
+
+> **CERRADO 2026-12-29** — Portfolio backend PR #28 y #29 (`board-cc5c85f`) y frontend PR #5, publicado en Cloudflare Pages; el `vacancy_id` de las 11 fuentes que no lo traían, en SwissJob PR #122. Probado contra el núcleo de producción en sólo lectura. «Añadir a filtros» no se lleva al Portfolio: la lista tiene un solo dueño.
+
+- En SwissJob están hechos M1-M3b y M5. Falta llevar al Portfolio buscador,
+  selección múltiple, descarte en lote con deshacer y papelera en sus ventanas
+  de ofertas. **Guía:** el diseño aprobado es el §6 de
+  `docs/PLAN_PENDIENTES.local.md`; no lo rediseñes. La lista compartida de
+  filtros tiene UN dueño (el BFF de SwissJob): el Portfolio no la declara.
+  Hazlo después de R-25 y S-12, para no copiar el patrón «declarar la lista
+  entera».
+
+#### R-39 · CV desincronizado — ABIERTO (era #47)
+
+- `portfolio-data.json` frente a `prompt.txt` y los `CV_*.md`; la resiembra de
+  `cv_profiles` no consta. **Guía:** primero un diff de contenidos (qué dato
+  difiere y cuál es el bueno lo decide el propietario **[P]**); después una
+  única fuente y los demás generados.
+
+---
+
+### 7 · Infraestructura, CI y operación
+
+#### R-42 · Las copias de seguridad viven en el mismo NAS y su alarma está muda — ALTA
+
+> **PARCIAL 2026-12-29** — PR #117: el candado guarda el PID. Medido: cron armado y copias diarias correctas (11 GB). **Queda [P]:** copia fuera del NAS y canal de aviso. Script publicado en el NAS el 29-12 a las 01:35; falta ver su primera noche.
+
+- **Qué:** `scripts/nas_backup_daily.sh` escribe en otro disco de la misma
+  máquina; no hay copia fuera. La única alarma («sin éxito en 26 h») sale por
+  un correo desactivado por decisión (#6). El candado `backup-running` no se
+  libera tras un corte de luz o un SIGKILL y bloquea todas las copias
+  siguientes. El directorio de despliegue (`.env*.prod`, composes vivos) está en
+  el mismo SSD USB que los datos y no entra en la copia. No consta que el cron
+  de las 02:20 esté armado.
+- **Cómo abordarlo:**
+  1. Sólo lectura en el NAS: `crontab -l` (¿está la línea?), fecha y tamaño del
+     último lote, y si existe un candado huérfano. Anótalo aquí.
+  2. Código, sin tocar producción: que el candado guarde el PID y se ignore si
+     ese proceso no existe (el NAS no tiene python ni `comm`: sólo shell; ver
+     memoria del agente: `despliegue-2026-11-10`). Test con `bats` no: no introduzcas
+     herramientas; prueba el script con un directorio temporal.
+  3. **[P]** Destino fuera del NAS (qué máquina, qué cifrado) y si se incluye el
+     directorio de despliegue cifrado. Es una decisión del propietario; lleva
+     una propuesta concreta con tamaños medidos.
+  4. **[P]** Por dónde avisa una copia fallida mientras el correo siga apagado.
+- **Absorbe** lo que quedaba de #1 y se cruza con #6.
+
+#### R-43 · El host de desarrollo: 21 GB de WAL retenidos por un slot huérfano, disco al 92 % y stack local de septiembre — ALTA (local)
+
+- **Qué:** el postgres local conserva el slot `jobhunt_shadow` inactivo con
+  21 GB (`max_slot_wal_keep_size = -1`); cada corrida de tests añade WAL que no
+  se recicla. El `swissjob-core-worker` local es del 28-09 y sigue corriendo
+  las tareas de sombra retiradas; `swissjob-core-api` lleva semanas parado; la
+  base local está en `core0057`. Hay 7 bases huérfanas, 3 contenedores canary,
+  y Docker ocupa 105 GB de imágenes y 831 volúmenes. En ese disco viven la
+  única copia de `PENDIENTES.local.md` y la memoria del agente.
+- **Cómo abordarlo: TODO son borrados → lista exacta y confirmación [P] antes
+  de cada paso.** Orden: (1) copia de `docs/*.local.md` y de la memoria a otro
+  sitio (R-49); (2) `SELECT pg_drop_replication_slot('jobhunt_shadow')` en el
+  postgres LOCAL, comprobando antes con `\conninfo` que es el local; (3)
+  reconstruir y recrear el stack local desde el árbol actual con el SHA, y
+  `check_core_release.py`; (4) las bases huérfanas, una a una; (5) el `prune`
+  de Docker al final, y sólo de lo que no tenga etiqueta en uso.
+- **Absorbe #51** (`wal_level=logical` en los composes, sin objeto desde que se
+  retiró la CDC: es cambio de compose, **[P]**). Explica parte de los 10 min de
+  la suite del BFF.
+
+#### ~~R-44~~ · El CI no arranca ningún worker ni ejecuta la imagen que construye — MEDIA
+
+> **CERRADO 2026-12-29** — PR #117. La puerta de radon sigue siendo [P].
+
+- `ci.yml` no contiene `celery`: la caída por kombu del 26-11 sólo la vería hoy
+  `deploy_nas.sh`, después de recrear los tres workers de producción.
+- **Guía:** un paso tras `docker-build`:
+  `docker run --rm <imagen> celery -A jobhunt_core.celery_app report` (y el
+  equivalente del BFF). Comprueba que falla con una dependencia rota: control
+  negativo quitando un pin en una rama de prueba. No hace falta broker para
+  `report`; si lo pidiera, usa `inspect` contra un redis de servicio.
+- En el mismo bloque, cada uno su PR: `backend-test` usa `pgvector/pgvector:pg16`
+  flotante mientras producción va por digest (resto de A-72);
+  `permissions: contents: read` y acciones fijadas por SHA; una puerta de radon
+  sería herramienta nueva en CI: **[P]**. Auditoría de dependencias: S-06.
+
+#### ~~R-45~~ · La vuelta atrás que imprime `deploy_nas.sh` no funciona si hubo migración — MEDIA
+
+> **CERRADO 2026-12-29** — PR #117.
+
+- El script migra antes de promover; el trap y el mensaje final proponen sólo
+  restaurar el compose anterior. Imagen vieja contra cabeza nueva es el caso
+  H16: `/v1/ready` queda en `not_ready`. A-63 se cerró sin cubrirlo.
+  **Guía:** captura la cabeza de alembic ANTES de migrar y que el mensaje
+  incluya el `downgrade` exacto, o que diga sin ambigüedad «con migración sólo
+  se avanza». Lee R-40: varios downgrade destruyen datos; el mensaje debe
+  decirlo. Prueba el script con `scripts/` tests (`.venv/bin/python -m pytest
+  scripts -q -p no:cacheprovider`).
+
+#### ~~R-46~~ · `deploy/nas/` va por detrás de lo desplegado y conserva variables muertas — MEDIA
+
+> **CERRADO 2026-12-29** — PR #117: `scripts/sync_nas_compose.py`, al final de cada despliegue. **Queda [P]:** las variables muertas de los composes vivos y la ventana de `swissjob-postgres`.
+
+- `core.configured.yml` dice `point5-b132de4` cuando ya se desplegó después;
+  `swissjob.configured.yml` conserva `CORE_FEEDBACK_ENABLED` (retirada);
+  `swissjob-redis-core-r5` sólo está definido en `rehearsal-r5.yml` (resto de
+  A-61). **Guía:** el Portfolio ya tiene `backend/scripts/sync_nas_compose.py`;
+  llama a su equivalente al final de `deploy_nas.sh` en vez de depender de un
+  «RECUERDA». Lo versionado se regenera; **el compose VIVO del NAS no se toca
+  sin [P]**. Pasa `python3 scripts/check_no_secrets.py` después.
+  **Absorbe #55** (S7, variables sin lector en `postgres` y el BFF, incluidas
+  las claves de IA en el entorno de `swissjob-postgres`) y la línea muerta de #22.
+- **Sigue abierto, [P]:** ventana para actualizar `swissjob-postgres` (imagen
+  por digest; las etiquetas móviles cambian glibc y obligan a reindexar).
+
+#### R-47 · El supervisor pierde el aviso si el envío falla — MEDIA
+
+> **PARCIAL 2026-12-29** — PR #117: reintento cada hora, registro recortado. **Queda [P]:** Dockerfile muerto, #6 y #56. Publicado en el NAS y corriendo desde las 01:40 del 29-12.
+
+- `scripts/nas/supervisor_contenedores.sh` ≈139-141: tras un `NO ENVIADO`
+  escribe igualmente `mal` y no reintenta hasta el recordatorio de 6 h. Su
+  cabecera (≈22-27) afirma que corre en un contenedor, lo contrario de lo
+  vigente; `scripts/nas/Dockerfile.supervisor` sigue en el repo;
+  `supervisor.log` crece sin límite.
+- **Guía:** fijar `mal` sólo si el envío sale bien; corregir la cabecera;
+  recortar el log dentro del propio script (sin herramientas: el NAS no tiene
+  `logrotate` garantizado). Retirar el Dockerfile es borrado: **[P]**. Se sube
+  al host con `scp` y 700. **No rearmes el contenedor supervisor**
+  (memoria del agente: `supervisor-correos-duplicados`).
+- **Sigue abierto, [P]:** #6 (reautorizar Gmail en el QTS, apagado a propósito
+  porque inundaba el buzón) y #56 (umbral para vigilar la carga del NAS). Sin
+  canal de aviso, R-03, R-42 y este punto alertan a un log.
+
+#### ~~R-48~~ · postgres y redis del NAS no declaran rotación de logs — MEDIA (PROBABLE)
+
+> **CERRADO 2026-12-29** — sin cambios: el daemon ya rota (json-file, 10 × 10 MB).
+
+- `deploy/nas/containerstation-swissjob.yml` no tiene `logging:` en ninguno de
+  los dos; los otros siete servicios sí. **Guía:** antes de cambiar nada,
+  comprueba el `log-driver` y las opciones por defecto del daemon del NAS y el
+  tamaño real de esos dos logs. Si ya rota por defecto, cierra como cota. Si
+  no, es cambio de compose de producción: **[P]**.
+
+#### R-49 · La lista viva de deuda y la memoria están fuera de git y sin copia — MEDIA [P]
+
+- `docs/PENDIENTES.local.md`, `PLAN_PENDIENTES.local.md` y la memoria del
+  agente sólo existen en el disco de R-43. **Guía:** propón al propietario un
+  repositorio PRIVADO o una copia periódica cifrada; no los metas en este repo.
+
+#### R-50 · Ficheros, composes y scripts que ya no hacen nada — BAJA [P] (todo son borrados)
+
+- Sin ninguna referencia: `audit-fixes-20260923/`, `HALLAZGOS.md`,
+  `AUDITORIA-2026-09-27.md`, `PROMPT_AUDITORIA.md`,
+  `PROMPT_CIERRE_TOTAL_UNIFICACION_2026-09-04.md`,
+  `school_job_monitor_architecture.md`; scripts
+  `probe_postgres_orphan_isolation.sh` (además sin `set -euo pipefail`),
+  `nas_portfolio_read_benchmark.py`, `measure_point5.py`,
+  `mutation_test_probe.py`.
+- `docker-compose.prod.yml`, `docker-compose.qnap.yml`,
+  `docker-compose.rehearsal.qnap.yml` y `deploy/nas/rehearsal-r5.yml` ya no
+  despliegan nada: sólo los mantienen el CI, `test_deploy_order.py` y
+  `check_source_ownership.py`. Ver S-03 antes de decidir.
+- `deploy_nas.sh` ≈183-243 y ≈286-308 acumula transformaciones de un solo uso
+  que cada despliegue vuelve a aplicar.
+- **Guía:** regla 4 de DT-148 (consumidores a cero, búsqueda anotada) y lista
+  exacta al propietario. Los composes se retiran JUNTO con sus tests y sus
+  referencias en el CI, en un solo PR. **Absorbe #77** (`.patch` antiguos).
+
+#### R-51 · Mediciones que quedaron sin hacer — ABIERTO
+
+- **#10**, medición final de eficiencia con la tabla antes/después del plan
+  (línea base: `docs/audits/mediciones/pgss-antes-2026-11-26.txt`). Es una
+  sesión propia de sólo lectura.
+- **#66**, sin explicar: CPU de `tailscaled` **[P]**, coste de los healthchecks
+  y el recorrido completo del 18-11.
+
+---
+
+### 8 · Documentación
+
+#### ~~R-52~~ · `CLAUDE.md` afirma cosas que el código desmiente — MEDIA
+
+> **CERRADO 2026-12-29** — `CLAUDE.md` corregido contra el código.
+
+Antes de editarlo, lee `~/.claude/skills/writing-for-agents/SKILL.md`. Cada
+corrección se comprueba contra el código en el momento, no contra esta lista.
+
+| Dice | Es |
+|---|---|
+| Tres cadencias de cosecha | Cuatro: falta la semanal de 168 h (lunes 23:45, `celery_app.py`) |
+| «`groq_service.py`: 442 LOC muertas que DT-148 B1 retira» | 80 líneas, un método; B1 se cerró el 2026-10-21 |
+| «`jobs` la siguen leyendo `documents.py` y `watchlist_tasks.py`» | Sólo `documents.py` (R-19) |
+| «`backend/providers/` está vacío» | El directorio no existe |
+| `providers/legacy_shadow.py` | `jobhunt_core/harvest/providers/legacy_shadow.py` |
+| `GROQ_RERANK_MODEL` «hoy sólo TRADUCCIÓN» | Lo usa únicamente `letter_generator` (la traducción es del núcleo) |
+| Árbol: «`/match` pide limit=3000 a propósito» | 50 por categoría; 3000 es el respaldo (lo dice su propia sección de rendimiento) |
+| «el overlay LOCAL (candidatura, urgencia, borrador) se relee siempre» | No hay overlay local salvo el de colegios |
+| Purga: «por defecto `dry_run`» | En producción está `'on'` y los filtros encendidos desde el 15-12 |
+| «No hay endpoint de baja» | Existe `DELETE /api/v1/profile/delete-all` |
+| «669 passed, 2 min 40 s» | 700 passed |
+| Reparto de radon, MI y LOC de `matching.py` | Tabla de arriba |
+| «`requirements.txt` fija ruff» y `docker compose exec -T backend ruff …` | Ruff está en `requirements-dev.txt`, que no entra en la imagen (misma causa que A-65) |
+| «los tres en `/home/lothar/Public/`» | Están en `docs/unificacion/` del repo |
+| «94.807 vacantes activas» | 121.632 el 15-12 |
+| Citas de línea (`swissjob.configured.yml:62`, `MatchPage.jsx:53-58`, `core_client.py:36`) | Corridas: cita por contenido |
+| «9 productores `swiss_schools_*`» (en la memoria) | 11 |
+
+- También: la cabecera de `routers/match.py` arrastra el texto del overlay;
+  `vacancy_purge.py` ≈54-58 dice que `dedup_candidates` no tiene índice por
+  vacante y `core0065` los creó; los `CLAUDE.md` del Portfolio dicen 67
+  ficheros de test (son 66) y `backend/CLAUDE.md` cita `services/routing.py`,
+  que no existe.
+
+#### ~~R-53~~ · La memoria del agente miente más que el `CLAUDE.md` — MEDIA
+
+> **CERRADO 2026-12-29** — memoria recortada; lo falso, archivado fuera de ella.
+
+- `structure.md`: 65 de 107 ficheros nombrados no existen. `stack.md` cita un
+  modelo decomisado y «26 providers». `progress.md` (282 KB): 5 de 14 rutas
+  muestreadas no existen. `MEMORY.md` describe `TranslationService` con caché
+  Redis y dedup en 3 niveles (retirados), «`docker compose` no funciona por
+  SSH» (el script de despliegue lo usa) y un «Stealth Scraper jobup.ch»
+  planificado que choca con la restricción vigente.
+- **Guía:** es trabajo de `/docsync`. Borra antes que corregir: un fichero de
+  memoria que describe el árbol se vuelve falso solo; lo que el repo ya
+  registra no va en la memoria.
+
+#### ~~R-54~~ · Cotas que ya no describen el código — BAJA
+
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`, y sección 3 de las cotas reducida.
+
+- La cota ≈557 omite `tes` entre los exhaustivos y dice que financejobs «queda
+  fuera», pero `native_financejobs.py` ≈224 emite `exhaustive=swept_all`: hoy
+  no dispara porque su scope lleva `max_pages: 10`. **Guía:** o `exhaustive=False`
+  fijo en financejobs (una línea, con test) o corregir la cota; lo primero es
+  lo que la cota decía querer.
+- Varias cotas y un `yagni:` (`cv_parser.py` ≈32-36, `admission_filters.py`,
+  el cierre de A-51) se escribieron como si el registro estuviera cerrado:
+  revisarlas cuando se decida S-01.
+- Pendiente de antes: la reescritura de la sección 3 de COTAS (F2 de DT-148).
+
+#### R-55 · Este ledger ya no cabe en una lectura — DECISIÓN [P]
+
+- 8.257 líneas y 627 KB antes de esta entrada; DT-144 ocupa un tercio; siete
+  líneas superan los 2.000 caracteres. El del Portfolio (385 KB) declara 2
+  fichas abiertas y sólo 57 de 189 encabezados llevan marca de cierre.
+- **Propuesta:** que esta entrada sea el fichero vivo (`DEUDA_VIVA.md`, sólo lo
+  abierto) y lo cerrado pase a un archivo por año. No se ha hecho: mover
+  historia es decisión del propietario. Mientras tanto, **lee este ledger sólo
+  hasta el final de DT-151** y usa `grep -n` para lo demás.
+
+#### R-57 · Refactor estructural heredado de DT-148 — ABIERTO, sin ola propia
+
+Decisión vigente del 26-11: **se reestructura un fichero sólo cuando otra tarea
+ya lo abre.** El inventario y la guía paso a paso siguen en DT-148 (más abajo);
+antes de ejecutar cualquiera, lee «Correcciones al propio inventario DT-148» de
+`docs/audits/AUDITORIA_2026-11-02.md` (nueve de sus quince puntos tenían
+errores) y `DT148_RELEVO.md`.
+
+| Punto | Estado y nota de esta revisión |
+|---|---|
+| C1 (transporte HTTP de la cosecha ×9) | Abierto. Hazlo junto con **A-60** (13 literales de timeout, 4 valores, ninguno en `Settings`) y con S-09 |
+| C2, C3, C4, C5 (núcleo) | Abiertos. C3: `api/v1.py` se ha desplazado; recalcula toda línea |
+| C6, C7 (BFF) | Abiertos. `sync_profile_snapshot` (22) y `reconcile_replica` (22) siguen en grado D |
+| C8, D7 (frontend) | Absorbidos en R-29 |
+| D1, D2, D6 (`matching.py`) | **Bloqueados por R-15** |
+| D3 (`RawListingSink`) | Abierto. Trampa: dos tests llaman a privados (`_lock_vacancies`, `_write_dedup_candidates`) |
+| D4 (negocio en routers), D5 (alta de fuente en cuatro registros) | Abiertos. D5 se cruza con R-14 (tabla `_altas_exact_match`) |
+| E5 (números mágicos), E6 (convenciones, **[P]**) | Abiertos |
+| E7 | Queda `school_ingest.link_observation` (registro y scope por cada observación), el doble parseo XML de `native_rss` y el privado de slowapi; `_etag_cache` pasa a R-20 |
+| E8 (tests que aseveran poco) | Abierto; añade el de R-23. Era #92 |
+| B5 pasos 3-4 | Abiertos |
+| F3 (`legacy_shadow.py`, ~19-01-2027, **[P]**) | Abierto. Su condición de salida, como está escrita, no se cumple nunca: léela antes |
+| A-59 (`bump_corpus_generation` serializa la cosecha) | No es un bug con `--concurrency=1`; vuelve a importar si se sube la concurrencia |
+| A-24 (índices sin `CONCURRENTLY`) | Abierto; aplica a R-12 |
+
+---
+
+### 9 · Seguridad — índice (el detalle y la guía están en `docs/PENDIENTES.local.md`)
+
+| Id | Ámbito | Gravedad | Estado |
+|---|---|---|---|
+| S-01 | Alta de cuentas del BFF y límites de los endpoints que gastan cuota de IA | ALTA | **Cerrado 2026-12-29** (PR #122) |
+| S-02 | Historial publicado del backend del Portfolio | ALTA | Medido; queda **[P]** |
+| S-03 | Composes versionados de la raíz fuera del guard | MEDIA | **[P]**, va con R-50 |
+| S-04 | Puntos ciegos de `check_no_secrets.py` | MEDIA | **Cerrado 2026-12-29** (PR #117) |
+| S-05 | Aislamiento de red y de Redis entre aplicaciones en el NAS | MEDIA | **[P]** |
+| S-06 | Auditoría de dependencias en CI y versiones atrasadas | MEDIA | Versiones al día; el job de CI sigue siendo **[P]** |
+| S-07 | Historial publicado del frontend del Portfolio | MEDIA | **[P]** |
+| S-08 | Datos personales versionados | BAJA | Cerrado en el árbol (PR #117 y #122); historial **[P]** |
+| S-09 | Redirecciones en la cosecha | BAJA | **Cerrado 2026-12-29** (PR #122) |
+| S-10 | Cambio de contraseña y corte de sesiones | BAJA | **Cerrado 2026-12-29** (PR #122) |
+| S-11 | Orígenes anunciados en el HTML público del Portfolio | BAJA | **Cerrado 2026-12-29** (Portfolio frontend PR #4) |
+| S-12 | Gobierno de la lista global de filtros | MEDIA | Tope y autor hechos (PR #122); rol y scope esperan a las rotaciones |
+| S-13 | Delimitación de datos de ofertas en los prompts | BAJA | **Cerrado 2026-12-29** (PR #122 y Portfolio backend PR #28) |
+| S-14 | Endpoints internos del Portfolio sin sesión | BAJA | **Cerrado 2026-12-29** (Portfolio backend PR #28) |
+| S-15 | Rotaciones y purga de GitHub (#3, #4, #19, #20, #24, A-49, DT-47/204/212) | — | **En pausa por decisión [P]** |
+
+### Lo que NO se revisó (para la próxima pasada)
+
+- **Producción.** Ningún estado del NAS, ningún log real, ninguna cifra de
+  producción: todo lo de producción sale del repo y de la lista local.
+- **Sin ejecutar:** la suite del núcleo, las suites y el build del Portfolio,
+  los e2e de Playwright, `check_core_release.py`, `pip-audit` (no instalado).
+- **Núcleo, sin leer a fondo:** `delivery.py` (claim, lease, dead-letter),
+  `matching.py` desde ≈1250 (`evaluate_profile`, feed, facetas, versión),
+  `dedup.py` salvo los brazos exacto y léxico, `api/idempotency.py`,
+  `applications.py`, `documents.py`, `schools*`, la mitad no nativa de
+  `school_ingest.py`, las migraciones anteriores a `core0045`, y los parsers
+  internos de diez productores (gastrojob, myscience, schuljobs, swiss_schools,
+  isp_workday, native_json, native_rss, dynamitejobs, jsearch, jobroom).
+- **BFF:** `services/documents/*`, `profile_sync.py`, `services/schools/*`,
+  `saved_searches.py`, `pattern_analysis_service.py`, `routers/analytics.py`,
+  `alembic/`, `logging_setup.py`, `utils/redact.py`.
+- **Frontends:** comportamiento real en navegador; `FiltersPage`,
+  `OnboardingPage` y los componentes menores sólo por grep; accesibilidad con
+  lector de pantalla; tamaño de bundle.
+- **Portfolio:** `routers/auth.py` (1.037 líneas), `token_blacklist.py`,
+  `refresh_replay.py`, `tailnet_identity.py`, generación de CV y PDF,
+  `scripts/deploy_nas.sh`.
+
+---
+
+
 > ## DT-150 · Eficiencia y fallos silenciosos (2026-11-26)
 >
 > Análisis de los tres componentes con producción medida:

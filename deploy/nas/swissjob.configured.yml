@@ -12,182 +12,183 @@
 # a propósito: `check_source_ownership.py` busca el literal, comentarios incluidos.
 # R-46 (2026-12-29): lo regenera `scripts/sync_nas_compose.py` al final de cada
 # despliegue; los comentarios, sólo en esta cabecera.
+name: unification-e15-20260914
 services:
   backend:
-    image: swissjob-backend:point5-7f57b7b
-    mem_limit: 1536m
+    restart: unless-stopped
     container_name: swissjob-backend
+    command:
+      - gunicorn
+      - main:app
+      - -w
+      - '2'
+      - -k
+      - uvicorn.workers.UvicornWorker
+      - --bind
+      - 0.0.0.0:8000
+      - --access-logfile
+      - '-'
+      - --error-logfile
+      - '-'
+      - --timeout
+      - '420'
+    entrypoint:
+      - ./scripts/entrypoint.sh
     environment:
-      REDIS_URL: ${REDIS_URL}
-      RATE_LIMIT_TRUST_PROXY: "true"
-      SMTP_USER: ${SMTP_USER}
+      BACKEND_CORS_ORIGINS: '["http://capsule.tailebc81d.ts.net:4000"]'
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
       CORE_API_BASE_URL: ${CORE_API_BASE_URL}
-      SMTP_PORT: '587'
+      CORE_CONSUMER_KEY: ${CORE_CONSUMER_KEY}
+      CORE_ERASURE_REPLICA_ID: swissjob-live
       CORE_HTTP_TIMEOUT_SECONDS: '120'
       CORE_INBOX_TOKEN: ${CORE_INBOX_TOKEN}
-      CORE_ERASURE_REPLICA_ID: swissjob-live
-      SECRET_KEY: ${SECRET_KEY}
-      SMTP_HOST: smtp.gmail.com
-      SCHEDULER_ENABLED: 'True'
-      BACKEND_CORS_ORIGINS: '["http://capsule.tailebc81d.ts.net:4000"]'
-      DATABASE_URL: ${DATABASE_URL}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
-      SMTP_FROM: ${SMTP_FROM}
-      GROQ_API_KEY: ${GROQ_API_KEY}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
-      SMTP_PASSWORD: ${SMTP_PASSWORD}
-      CORE_CONSUMER_KEY: ${CORE_CONSUMER_KEY}
-      PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      LANG: C.UTF-8
-      GPG_KEY: ${GPG_KEY}
-      PYTHON_VERSION: 3.12.14
-      PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
-      PYTHONUNBUFFERED: '1'
-      PYTHONDONTWRITEBYTECODE: '1'
-      SCHOOL_WRITES_FROZEN: 'false'
-      CORE_PROFILE_SYNC_ENABLED: 'true'
       CORE_MATCH_FACETS_ENABLED: 'true'
-      FEEDBACK_WRITES_FROZEN: 'false'
-      FEED_WARMUP_INTERVAL_SECONDS: '600'
-    restart: unless-stopped
-    entrypoint:
-    - ./scripts/entrypoint.sh
-    command:
-    - gunicorn
-    - main:app
-    - -w
-    - '2'
-    - -k
-    - uvicorn.workers.UvicornWorker
-    - --bind
-    - 0.0.0.0:8000
-    - --access-logfile
-    - '-'
-    - --error-logfile
-    - '-'
-    - --timeout
-    - '420'
-    working_dir: /app
-    user: app
-    networks:
-      swissjob_swissjob-net:
-        aliases:
-        - swissjob-backend
-        - backend
-    shm_size: 67108864
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - curl -fsS http://localhost:8000/health || exit 1
-      interval: 30000000000ns
-      timeout: 5000000000ns
-      start_period: 360000000000ns
-      retries: 5
-    logging:
-      driver: json-file
-      options:
-        max-file: '10'
-        max-size: 10m
-    ulimits:
-      nofile:
-        soft: 65535
-        hard: 65535
-  worker:
-    image: swissjob-backend:point5-7f57b7b
-    mem_limit: 1g
-    container_name: swissjob-worker
-    environment:
+      CORE_PROFILE_SYNC_ENABLED: 'true'
       DATABASE_URL: ${DATABASE_URL}
-      BACKEND_CORS_ORIGINS: '["http://capsule.tailebc81d.ts.net:4000"]'
-      GROQ_API_KEY: ${GROQ_API_KEY}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      SMTP_USER: ${SMTP_USER}
-      SMTP_HOST: smtp.gmail.com
-      SMTP_PORT: '587'
+      FEEDBACK_WRITES_FROZEN: 'false'
       GEMINI_API_KEY: ${GEMINI_API_KEY}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL}
+      GPG_KEY: ${GPG_KEY}
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      LANG: C.UTF-8
+      PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
+      PYTHON_VERSION: 3.12.14
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUNBUFFERED: '1'
       REDIS_URL: ${REDIS_URL}
       RATE_LIMIT_TRUST_PROXY: "true"
+      SCHEDULER_ENABLED: 'True'
+      SCHOOL_WRITES_FROZEN: 'false'
       SECRET_KEY: ${SECRET_KEY}
       SMTP_FROM: ${SMTP_FROM}
-      TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
+      SMTP_HOST: smtp.gmail.com
       SMTP_PASSWORD: ${SMTP_PASSWORD}
-      SCHEDULER_ENABLED: 'True'
-      PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      LANG: C.UTF-8
-      GPG_KEY: ${GPG_KEY}
-      PYTHON_VERSION: 3.12.14
-      PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
-      PYTHONUNBUFFERED: '1'
-      PYTHONDONTWRITEBYTECODE: '1'
-      CORE_CONSUMER_KEY: ${CORE_CONSUMER_KEY}
-      CORE_API_BASE_URL: ${CORE_API_BASE_URL}
-      CORE_HTTP_TIMEOUT_SECONDS: '120'
-      SCHOOL_WRITES_FROZEN: 'false'
-    restart: unless-stopped
-    entrypoint: []
-    command:
-    - celery
-    - -A
-    - celery_app
-    - worker
-    - -Q
-    - default,ai
-    - --concurrency=2
-    - --loglevel=info
-    working_dir: /app
-    user: app
-    networks:
-      swissjob_swissjob-net:
-        aliases:
-        - swissjob-worker
-        - worker
-    shm_size: 67108864
+      SMTP_PORT: '587'
+      SMTP_USER: ${SMTP_USER}
+      TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
+      FEED_WARMUP_INTERVAL_SECONDS: '600'
+    image: swissjob-backend:point5-28fa9a1
     logging:
       driver: json-file
       options:
         max-file: '10'
         max-size: 10m
+    mem_limit: "1610612736"
+    networks:
+      swissjob_swissjob-net:
+        aliases:
+          - swissjob-backend
+          - backend
+    shm_size: 67108864
     ulimits:
       nofile:
         soft: 65535
         hard: 65535
+    user: app
+    working_dir: /app
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://localhost:8000/health || exit 1
+      timeout: 5s
+      interval: 30s
+      retries: 5
+      start_period: 6m0s
   frontend:
-    image: swissjob-frontend:point5-0dfab1f
-    mem_limit: 128m
+    restart: unless-stopped
     container_name: swissjob-frontend
     environment:
       SWISSJOB_BACKEND_HOST: ${SWISSJOB_BACKEND_HOST:-swissjob-backend}
-    ports:
-    - target: 80
-      published: '4000'
-      protocol: tcp
-      mode: ingress
-    restart: unless-stopped
-    networks:
-      swissjob_swissjob-net:
-        aliases:
-        - swissjob-frontend
-        - frontend
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - wget -q -O- http://127.0.0.1/nginx-health || exit 1
-      interval: 30s
-      timeout: 5s
-      retries: 3
+    image: swissjob-frontend:point5-28fa9a1
     logging:
       driver: json-file
       options:
         max-file: '10'
         max-size: 10m
+    mem_limit: "134217728"
+    networks:
+      swissjob_swissjob-net:
+        aliases:
+          - swissjob-frontend
+          - frontend
     ulimits:
       nofile:
         soft: 65535
         hard: 65535
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O- http://127.0.0.1/nginx-health || exit 1
+      timeout: 5s
+      interval: 30s
+      retries: 3
+    ports:
+      - mode: ingress
+        target: 80
+        published: '4000'
+        protocol: tcp
+  worker:
+    restart: unless-stopped
+    container_name: swissjob-worker
+    command:
+      - celery
+      - -A
+      - celery_app
+      - worker
+      - -Q
+      - default,ai
+      - --concurrency=2
+      - --loglevel=info
+    entrypoint: []
+    environment:
+      BACKEND_CORS_ORIGINS: '["http://capsule.tailebc81d.ts.net:4000"]'
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
+      CORE_API_BASE_URL: ${CORE_API_BASE_URL}
+      CORE_CONSUMER_KEY: ${CORE_CONSUMER_KEY}
+      CORE_HTTP_TIMEOUT_SECONDS: '120'
+      DATABASE_URL: ${DATABASE_URL}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GPG_KEY: ${GPG_KEY}
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      LANG: C.UTF-8
+      PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
+      PYTHON_VERSION: 3.12.14
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUNBUFFERED: '1'
+      REDIS_URL: ${REDIS_URL}
+      RATE_LIMIT_TRUST_PROXY: "true"
+      SCHEDULER_ENABLED: 'True'
+      SCHOOL_WRITES_FROZEN: 'false'
+      SECRET_KEY: ${SECRET_KEY}
+      SMTP_FROM: ${SMTP_FROM}
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_PORT: '587'
+      SMTP_USER: ${SMTP_USER}
+      TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
+    image: swissjob-backend:point5-28fa9a1
+    logging:
+      driver: json-file
+      options:
+        max-file: '10'
+        max-size: 10m
+    mem_limit: "1073741824"
+    networks:
+      swissjob_swissjob-net:
+        aliases:
+          - swissjob-worker
+          - worker
+    shm_size: 67108864
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    user: app
+    working_dir: /app
 networks:
   swissjob_swissjob-net:
-    external: true
     name: swissjob_swissjob-net
+    external: true
