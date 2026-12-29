@@ -36,7 +36,6 @@ SELECT m.id AS model_id, sp.id AS policy_id,
   FROM embedding_models m
   CROSS JOIN scoring_policies sp
  WHERE m.active AND m.dim = :dim AND sp.active
-   AND COALESCE(sp.weights->>'algorithm', '') NOT LIKE 'cross_encoder%'
 """
 
 _RECOVERY_NEEDED_SQL = f"""
@@ -228,7 +227,7 @@ async def _run_profile_with(
         policies = (
             await session.execute(
                 sa.text(
-                    "SELECT id, name, prompt_version, weights "
+                    "SELECT id, name, prompt_version "
                     "FROM scoring_policies "
                     "WHERE active ORDER BY name, prompt_version"
                 )
@@ -239,7 +238,7 @@ async def _run_profile_with(
         # final de evaluate_profile con el id exacto —, y la política es la
         # primera activa del orden determinista. El resto corre en SOMBRA
         # (append-only). La decisión de aquí puede caducar durante una
-        # inferencia larga: la valla la recomputa bajo el lock.
+        # evaluación larga: la valla la recomputa bajo el lock.
         canon_modelo = await matching.canonical_model_id(session, profile_id)
     for model in models:
         if model.dim != embeddings.EMBED_DIM:
@@ -252,33 +251,12 @@ async def _run_profile_with(
             )
             continue
         for policy in policies:
-            # P1-3: evaluate_profile es TRIFÁSICO (prepara/inflere/persiste
-            # con transacciones cortas propias); on_evaluated corre dentro de
+            # P1-3: evaluate_profile abre sus propias transacciones (lee sin
+            # lock, luego revalida y persiste); on_evaluated corre dentro de
             # su fase de persistencia — misma transacción, o ambas o ninguna.
             # Un resultado vacío también es un intento válido tras revalidar
             # la generación y publicar el feed vacío. Los caminos sin vector,
             # no encontrados o descartados retornan antes de esta costura.
-            if str((policy.weights or {}).get("algorithm", "")).startswith(
-                "cross_encoder"
-            ):
-                # P1-3 (revisión externa 2026-09-07): la inferencia del
-                # cross-encoder cuesta horas y TIENE un camino presupuestado
-                # (jobhunt.matching.materialize_ce). Evaluarla aquí —desde el
-                # ciclo diario o desde el proyector— la ejecutaba entera y sin
-                # cota, saltándose el contrato de P7-b. El ciclo evalúa los
-                # algoritmos baratos; el CE se delega a su materializador, que
-                # publica cuando queda al día.
-                key_ce = (
-                    f"{model.name}@{model.version}/"
-                    f"{policy.name}@{policy.prompt_version}"
-                )
-                results[key_ce] = {
-                    "status": "delegado_a_materializacion",
-                    "evaluated": 0,
-                    "new_evals": 0,
-                    "moved_current": False,
-                }
-                continue
             es_canonico = (
                 canon_modelo is not None
                 and str(model.id) == str(canon_modelo)

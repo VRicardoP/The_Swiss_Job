@@ -2,14 +2,14 @@
 
 Corrección P1 (revisión externa 2026-09-03): la primera versión reconstruía el
 feed desde el almacén append-only, que tras una cosecha es la UNIÓN de
-generaciones del corpus (eval_key no lleva generación; RRF persiste rangos
-relativos; ON CONFLICT conserva scores viejos — feed 1800→1814 observado): un
+generaciones del corpus (eval_key no lleva generación — feed 1800→1814
+observado): un
 ranking que ninguna ejecución produjo. Esta versión mide DIRECTAMENTE
 matching.compute_policy_feed — el mismo cálculo que persiste la evaluación
 productiva — dentro de una fotografía transaccional REPEATABLE READ de solo
 lectura; el corpus_generation del manifiesto pertenece a esa misma fotografía.
 
-    python -m jobhunt_core.dev_eval --policy hybrid-rrf:v4 \
+    python -m jobhunt_core.dev_eval --policy cosine-baseline:v1 \
         --judgments /tmp/juicios.csv [--unsure /tmp/unsure.json] \
         [--model <uuid>] --profile P1=<uuid> --profile P2=<uuid>
 

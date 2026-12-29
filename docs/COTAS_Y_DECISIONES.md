@@ -528,7 +528,7 @@ Tomadas por el propietario sobre `docs/PLAN_ACCION_EFICIENCIA_2026-11-26.md`, fa
 
 | Decisión o cota | Por qué |
 |---|---|
-| **Sólo `cosine-baseline:v1` activa** | La híbrida v4 no pasó su gate (NO-GO del 2026-09-02) y evaluaba en sombra: 27 % del tiempo de PostgreSQL |
+| **Sólo existe `cosine-baseline:v1`** (el código de las demás se retiró el 2026-12-29, R-15) | La híbrida v4 no pasó su gate (NO-GO del 2026-09-02) y evaluaba en sombra: 27 % del tiempo de PostgreSQL |
 | **Se fusiona, no se borra, un duplicado** (`merged_into`, `merge_log`, `merge_transfers`) | Borrar perdía el estado del usuario y dejaba sin destino ids que guardan los clientes |
 | **Sólo se fusiona `rule:merge-exact-v1`** (mismo `text_hash` y ubicación, sin salario ni `remote` contradictorios); lo demás sigue `pending` | El coseno mide plantilla (§2.1) y ningún acta midió la precisión de fusionar por similitud. Un par `rejected` no se fusiona ni por transitividad |
 | **Gana la vacante con encarnación nativa activa**, no la más antigua (se aparta de ADR-04) | La más antigua sería la copia `legacy:*`, que el archivado retira a los 120 días |
@@ -567,6 +567,7 @@ Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
 
 | Decisión o cota | Por qué |
 |---|---|
+| **Jobgether, ZIS e ISB responden 403 a la cosecha** | Reactivadas por el propietario el 2026-12-29 y probadas ese día: las tres siguen bloqueando. No se disfraza la petición; tres bloqueos seguidos las apagan solas. Volver a encenderlas sin un acuerdo con el portal da el mismo resultado |
 | **Una ganadora sin anuncio se releva, no se archiva** (R-02) | Si su portal la retira y una perdedora sigue publicada, ésta pasa a ganadora con su enlace y el estado del usuario. No es «deshacer fusión»: el grupo sigue unido. Conservar la ganadora sin más la servía con el enlace muerto. Hasta el barrido de las 05:35 puede verse así; si una cosecha bloquea parte del grupo, se deja para la noche siguiente |
 | **La lista de filtros de admisión es global y no tiene rol propio** | Escribirla exige `profiles:write` y, en el BFF, vínculo de operador. Un cambio no puede retirar más del 10 % de las activas (las cinco reglas de diciembre sumaban el 3,5 %); varios cambios seguidos sí pueden sumar más. Rol y scope propios esperan al fin de la pausa de rotaciones |
 | **Los filtros se declaran como lista entera** (R-25) | El cliente la relee justo antes del `PUT`; queda la carrera entre las dos si dos usuarios editan a la vez. La cerraría un `If-Match` |

@@ -1,15 +1,9 @@
 """Costura única hacia las herramientas de desarrollo de `tools/core`.
 
-DT-148 B5 (2026-10-21): `dev_eval.py` y `train_cross_encoder.py` salieron de
-`jobhunt_core/` para que no viajen en la imagen de producción. Ningún módulo de
-producción los importaba —eso es lo que permitió sacarlos—, pero DOS tests del
-núcleo sí dependen de `dev_eval`, y el inventario que ordenó el movimiento no
-lo vio porque su búsqueda de consumidores excluía los tests:
-
-- `test_integration_cross_encoder.py` construye sobre cinco helpers de
-  `test_integration_dev_eval.py`, que a su vez llaman a `evaluate_dev`;
-- `test_review_evidence_20260907.py` reproduce con `dev_eval` la regresión del
-  sello del universo.
+DT-148 B5 (2026-10-21): `dev_eval.py` salió de `jobhunt_core/` para que no viaje
+en la imagen de producción. Ningún módulo de producción lo importaba, pero dos
+tests del núcleo sí dependen de él: `test_integration_dev_eval.py` y
+`test_review_evidence_20260907.py`.
 
 `dev_eval` es el INSTRUMENTO DE MEDIDA del gate de matching, así que esos tests
 están en su sitio. Lo que no debe repetirse es el `sys.path` en cada uno: vive
