@@ -213,10 +213,11 @@ async def upload_cv(
             CVParser.extract_text, file_bytes, file.content_type
         )
     except Exception as e:
+        logger.warning("CV parse failed for user %s: %s", current_user.id, e)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Failed to parse file: {e}",
-        )
+            detail="Could not read the file. Upload a valid PDF or DOCX.",
+        ) from e
 
     if not raw_text or len(raw_text.strip()) < 50:
         raise HTTPException(

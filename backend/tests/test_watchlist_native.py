@@ -149,6 +149,24 @@ def test_las_fuentes_vigiladas_son_LAS_del_nucleo():
 # --- A-22: una fuente ilegible no puede tumbar las demás, ni salir en verde ---
 
 
+class _RedisSincrono:
+    """La tarea usa el cliente SÍNCRONO. Con un doble `async`, `not r.get()` era
+    siempre falso —una corrutina— y la rama del aviso no se ejecutaba nunca."""
+
+    def __init__(self):
+        self.guardado = {}
+        self.cerrado = False
+
+    def get(self, clave):
+        return self.guardado.get(clave)
+
+    def set(self, clave, valor, ex=None):
+        self.guardado[clave] = valor
+
+    def close(self):
+        self.cerrado = True
+
+
 @pytest.mark.asyncio
 async def test_una_fuente_ilegible_no_aborta_la_comprobacion_de_las_demas():
     """`asyncio.gather` sin `return_exceptions` abortaba TODAS en cuanto UNA
@@ -203,17 +221,10 @@ async def test_una_fuente_ilegible_sale_como_INCIDENCIA_no_como_silencio(
 
     rota = watchlist_tasks._WATCHLIST_SOURCES[0]
 
-    class _Redis:
-        async def get(self, *a, **k):
-            return None
-
-        async def set(self, *a, **k):
-            return True
-
-        async def close(self):
-            return None
-
-    monkeypatch.setattr("redis.from_url", lambda *a, **k: _Redis())
+    r = _RedisSincrono()
+    monkeypatch.setattr("redis.from_url", lambda *a, **k: r)
+    aviso = AsyncMock(return_value=1)
+    monkeypatch.setattr(watchlist_tasks, "_notify_users", aviso)
 
     async def _salud(_factory=None):
         return [], [(rota, RuntimeError("Core inaccesible"))]
@@ -229,7 +240,41 @@ async def test_una_fuente_ilegible_sale_como_INCIDENCIA_no_como_silencio(
         resultado = await watchlist_tasks._check_health_async(None)
 
     assert resultado["status"] == "issues", resultado
-    assert resultado["issues"] >= 1, resultado
+    assert resultado["issues"] == resultado["fresh_issues"] == 1, resultado
+    assert resultado["users_notified"] == 1, resultado
+    aviso.assert_awaited_once()
+    assert list(r.guardado) == [f"watchlist_health_notified:{rota}:unreadable"]
+    assert r.cerrado
+
+
+@pytest.mark.asyncio
+async def test_el_cliente_redis_se_cierra_aunque_falle_el_aviso(
+    db_session, monkeypatch
+):
+    """R-23: con el aviso roto quedaba una conexión abierta por corrida."""
+    from contextlib import asynccontextmanager
+
+    from tasks import watchlist_tasks
+
+    r = _RedisSincrono()
+    monkeypatch.setattr("redis.from_url", lambda *a, **k: r)
+    monkeypatch.setattr(
+        watchlist_tasks, "_notify_users", AsyncMock(side_effect=RuntimeError("roto"))
+    )
+    monkeypatch.setattr(
+        watchlist_tasks,
+        "_core_watchlist_health",
+        AsyncMock(return_value=([], [("x", RuntimeError("Core inaccesible"))])),
+    )
+
+    @asynccontextmanager
+    async def _session():
+        yield db_session
+
+    monkeypatch.setattr("database.task_session", _session)
+    with pytest.raises(RuntimeError, match="roto"):
+        await watchlist_tasks._check_health_async(None)
+    assert r.cerrado and r.guardado == {}
 
 
 def test_un_fallo_de_la_tarea_de_salud_NO_sale_como_SUCCESS(monkeypatch):

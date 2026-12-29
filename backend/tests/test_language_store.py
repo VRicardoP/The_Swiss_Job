@@ -315,3 +315,35 @@ async def test_sin_pendientes_la_tarea_no_toca_el_detector(db_session, monkeypat
         "resolved": 0,
         "pending_left": 0,
     }
+
+
+async def test_la_deteccion_corre_sin_transaccion_abierta(monkeypatch):
+    """R-23: ~25 s de CPU por lote con la sesión de la base abierta."""
+    from contextlib import asynccontextmanager
+
+    from tasks import language_tasks
+
+    await language_store.record_pending(
+        session_factory=TestSessionLocal, titles=["Lehrer"]
+    )
+    abiertas = 0
+
+    @asynccontextmanager
+    async def sesion():
+        nonlocal abiertas
+        abiertas += 1
+        async with TestSessionLocal() as db:
+            yield db
+        abiertas -= 1
+
+    def detectar(cls, _titulo):
+        assert abiertas == 0, "detectó con la transacción abierta"
+        return "de"
+
+    monkeypatch.setattr("database.task_session", sesion)
+    monkeypatch.setattr(LanguageDetector, "_detect_language", classmethod(detectar))
+    assert await language_tasks._resolve(10) == {
+        "resolved": 1,
+        "unknown": 0,
+        "pending_left": 0,
+    }
