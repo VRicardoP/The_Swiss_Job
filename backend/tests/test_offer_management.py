@@ -227,7 +227,7 @@ async def test_trash_maps_vacancies_to_job_hashes(seeded, db_session):  # noqa: 
 
 
 async def test_shared_filters_need_an_enrolled_profile(seeded, db_session):  # noqa: F811
-    user_id, _, _ = seeded
+    user_id, fake, _ = seeded
     puts = []
 
     def handler(request):
@@ -240,7 +240,7 @@ async def test_shared_filters_need_an_enrolled_profile(seeded, db_session):  # n
     assert refused.value.status_code == 403 and puts == []
 
     assert (await filters.declare(user_id, ["assistant"]))["added"] == 1
-    assert puts == [{"patterns": ["assistant"]}]
+    assert puts == [{"patterns": ["assistant"], "profile_id": str(fake.profile_id)}]
 
 
 async def test_core_rejection_of_a_pattern_reaches_the_user(seeded, db_session):  # noqa: F811
@@ -285,7 +285,11 @@ async def test_core_cap_on_the_list_reaches_the_user(seeded, db_session):  # noq
     def handler(request):
         return httpx.Response(
             422,
-            json={"code": "too_broad", "message": "retiraría el 40 %", "details": {}},
+            json={
+                "code": "filter_too_broad",
+                "message": "retiraría el 40 %",
+                "details": {},
+            },
         )
 
     filters = CoreAdmissionFilters(db_session, client_factory=mock_factory(handler))

@@ -45,11 +45,13 @@ class CoreAdmissionFilters:
         return response.json()
 
     async def require_operator_link(self, user_id):
-        if await resolve_core_profile_id(self._db, user_id) is None:
+        profile_id = await resolve_core_profile_id(self._db, user_id)
+        if profile_id is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Shared filters require an enrolled profile",
             )
+        return profile_id
 
     async def current(self, user_id):
         await self.require_operator_link(user_id)
@@ -62,7 +64,10 @@ class CoreAdmissionFilters:
         )
 
     async def declare(self, user_id, patterns: list[str]):
-        await self.require_operator_link(user_id)
+        # El core guarda qué perfil añadió cada patrón.
+        profile_id = await self.require_operator_link(user_id)
         return await self._request(
-            "PUT", "/admission-filters", json={"patterns": patterns}
+            "PUT",
+            "/admission-filters",
+            json={"patterns": patterns, "profile_id": str(profile_id)},
         )
