@@ -32,6 +32,8 @@ vi.mock("../hooks/useProfile", () => ({
   useDeleteCV: mutacion,
 }));
 
+vi.mock("../components/ChangePasswordForm", () => ({ default: () => null }));
+
 vi.mock("../hooks/useCvAnalysis", () => ({
   useCvAnalysis: () => ({ active: false, start: () => {}, dismiss: () => {} }),
 }));

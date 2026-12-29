@@ -58,8 +58,10 @@ def test_a_school_board_double_cycle_keeps_one_identity(db, monkeypatch, request
 
     request.addfinalizer(cleanup)
 
+    board = {"html": ZIS}
+
     def transport(_request):
-        return httpx.Response(200, text=ZIS)
+        return httpx.Response(200, text=board["html"])
 
     async def run():
         async with factory() as session:
@@ -198,6 +200,82 @@ def test_a_school_board_double_cycle_keeps_one_identity(db, monkeypatch, request
         assert legacy["metadata"]["url"].endswith("jobid=4201")
         assert legacy["metadata"]["source_active"] is True
         assert all(row["vacancy_id"] is not None for row in projected)
+
+        # R-09: el colegio publica OTRA vacante con el título de cada una de las
+        # dos: la heredada (4201) y la nativa (4202) conservan su fila.
+        board["html"] = ZIS.replace(
+            "</main>",
+            '<a href="https://zurichinternational.schoolspring.com/?jobid=4203">'
+            "Secondary Maths Teacher</a>"
+            '<a href="https://zurichinternational.schoolspring.com/?jobid=4204">'
+            "Learning Support Assistant</a></main>",
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(transport)
+        ) as client:
+            for _ in range(2):
+                await run_scope(scope_id, provider, RawListingSink(), client, factory)
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    sa.text(
+                        "SELECT d.id,d.vacancy_id,d.metadata->>'title' AS title,"
+                        "right(sl.external_id,4) AS job "
+                        "FROM school_job_details d JOIN source_listing_incarnations i "
+                        "ON i.vacancy_id=d.vacancy_id AND i.ended_at IS NULL "
+                        "JOIN source_listings sl ON sl.id=i.source_listing_id "
+                        "WHERE d.monitor_id=:monitor ORDER BY job"
+                    ),
+                    {"monitor": monitor_id},
+                )
+            ).all()
+        assert [row.job for row in rows] == ["4201", "4202", "4203", "4204"]
+        before = {row["id"]: row["vacancy_id"] for row in projected}
+        assert {row.id: row.vacancy_id for row in rows[:2]} == before
+
+        # La misma oferta con vacante NUEVA (archivada y reaparecida) en otro mes
+        # no es otra observación: conserva su fila y no vuelve a avisar.
+        async with factory() as session:
+            await session.execute(
+                sa.text(
+                    "UPDATE school_job_details SET vacancy_id=NULL,"
+                    "quarantine_reason='source_inactive',"
+                    "source_ref=left(source_ref,72)||'2000-01' WHERE id=:id"
+                ),
+                {"id": rows[3].id},
+            )
+            await session.commit()
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(transport)
+        ) as client:
+            await run_scope(scope_id, provider, RawListingSink(), client, factory)
+        async with factory() as session:
+            after = (
+                await session.execute(
+                    sa.text(
+                        "SELECT id,vacancy_id FROM school_job_details "
+                        "WHERE monitor_id=:monitor"
+                    ),
+                    {"monitor": monitor_id},
+                )
+            ).all()
+        assert {(r.id, r.vacancy_id) for r in after} == {
+            (r.id, r.vacancy_id) for r in rows
+        }
+
+        # Una vacante nueva tampoco hereda la fila de otra ya retirada (4204).
+        board["html"] = board["html"].replace("4204", "4205")
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(transport)
+        ) as client:
+            await run_scope(scope_id, provider, RawListingSink(), client, factory)
+        async with factory() as session:
+            assert 5 == await session.scalar(
+                sa.text(
+                    "SELECT count(*) FROM school_job_details WHERE monitor_id=:monitor"
+                ),
+                {"monitor": monitor_id},
+            )
 
     asyncio.run(run())
 

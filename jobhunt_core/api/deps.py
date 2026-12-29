@@ -10,6 +10,7 @@ import dataclasses
 import logging
 import uuid
 
+import sqlalchemy as sa
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -172,3 +173,13 @@ def require_scope(scope: str):
         return principal
 
     return dep
+
+
+async def require_own_profile(session, profile_id: uuid.UUID, principal) -> None:
+    """404 si el perfil no es del consumidor: no confirma perfiles ajenos."""
+    owner = await session.scalar(
+        sa.text("SELECT consumer_id FROM profiles WHERE id = :pid"),
+        {"pid": profile_id},
+    )
+    if owner is None or owner != principal.consumer_id:
+        raise error_404("perfil")

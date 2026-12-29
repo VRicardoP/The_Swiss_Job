@@ -1,5 +1,4 @@
 import useAuthStore from "../stores/authStore";
-import { vaciarEstadoDeSesion } from "./sessionTeardown";
 
 const BASE = "/api/v1";
 
@@ -43,7 +42,14 @@ export function conTecho(init = {}, timeoutMs = TIMEOUT_POR_DEFECTO_MS) {
   if (typeof AbortSignal.any === "function") {
     return { ...init, signal: AbortSignal.any([init.signal, reloj]) };
   }
-  return init;
+  // R-29: sin `any` se combinan a mano; devolver `init` tal cual dejaba la
+  // petición sin techo.
+  const ambos = new AbortController();
+  for (const signal of [init.signal, reloj]) {
+    if (signal.aborted) ambos.abort(signal.reason);
+    else signal.addEventListener("abort", () => ambos.abort(signal.reason), { once: true });
+  }
+  return { ...init, signal: ambos.signal };
 }
 
 // C6: los únicos estados que significan «esta credencial ya no vale». Un 500,
@@ -111,15 +117,8 @@ async function renovarSesion() {
     return true;
   } catch (err) {
     if (err.sessionEnded) {
-      // A-28: este camino borraba los tokens y dejaba la caché DENTRO. Los
-      // matches, el perfil, los guardados, las notificaciones y los borradores
-      // de la cuenta que acababa de salir seguían ahí con su staleTime de 2
-      // min, y en una webapp multiusuario la siguiente cuenta en el mismo
-      // navegador los veía. `useLogout` sí la vaciaba, y su comentario promete
-      // que «nada de la sesión que acaba sobrevive a su cierre»: ahora la
-      // promesa vale para los DOS caminos.
+      // A-28: el propio `logout` del store vacía la caché de la cuenta que sale.
       useAuthStore.getState().logout();
-      vaciarEstadoDeSesion();
     }
     return false;
   }
@@ -197,11 +196,11 @@ export const jobsApi = {
       }
     }
     const query = qs.toString();
-    return request(`/jobs/search${query ? `?${query}` : ""}`);
+    return authRequest(`/jobs/search${query ? `?${query}` : ""}`);
   },
 
   getJob(hash) {
-    return request(`/jobs/${hash}`);
+    return authRequest(`/jobs/${hash}`);
   },
 
 };
@@ -242,6 +241,19 @@ export const profileApi = {
 };
 
 export const authApi = {
+  // Público: dice si el servidor admite altas.
+  registration() {
+    return request("/auth/registration");
+  },
+
+  // Responde 204 y corta TODAS las sesiones, ésta incluida.
+  changePassword(current_password, new_password) {
+    return authRequest("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    });
+  },
+
   register(email, password, gdpr_consent) {
     return request("/auth/register", {
       method: "POST",

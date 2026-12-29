@@ -181,19 +181,15 @@ def test_gate_a_end_to_end(db, monkeypatch):
     import jobhunt_core.tasks.harvest as harvest_task
     from jobhunt_core.tasks.harvest import run_all_task
 
-    real_client = httpx.AsyncClient
-
     def handler(request: httpx.Request) -> httpx.Response:
         page = int(request.url.params.get("page", 1))
         return httpx.Response(200, json=FEED.get(page, {"data": [], "links": {}}))
 
-    # Parche ACOTADO a la fase de cosecha (httpx es global: dejarlo activo
-    # rompería el ASGITransport de las llamadas a la API más abajo).
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
-            harvest_task.httpx,
-            "AsyncClient",
-            lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+            harvest_task,
+            "harvest_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         )
         r = run_all_task.apply(args=["gate-a-run"])
     assert r.successful()

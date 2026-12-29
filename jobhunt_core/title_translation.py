@@ -55,10 +55,6 @@ logger = logging.getLogger(__name__)
 # descubrimiento y por `_vacancy_dtos` (con alias `o` para offer_revisions).
 TITLE_KEY_SQL = "left(btrim(o.content->>'title'), 500)"
 
-# Idiomas que no se traducen. Mismo criterio que tenía el BFF
-# (`translation_service.SKIP_LANGUAGES`).
-SKIP_LANGUAGES = frozenset({"en", "es"})
-
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 HTTP_TOO_MANY_REQUESTS = 429
 # Una llamada = un lote. 25 títulos caben en 2.048 tokens de salida con margen.
@@ -161,10 +157,6 @@ def detect_language(title: str) -> str:
     if not results or results[0].prob < LANGDETECT_MIN_PROB:
         return ""
     return results[0].lang
-
-
-def needs_translation(language: str) -> bool:
-    return language not in SKIP_LANGUAGES
 
 
 # --- respuesta del LLM --------------------------------------------------------
@@ -367,6 +359,9 @@ async def translate_vacancies(
         if pending and not settings.CORE_GROQ_API_KEY:
             stopped = "unavailable"
         elif pending:
+            # Fin de la transacción de lectura: Groq puede tardar 2 × 25 s y no
+            # debe retener mientras tanto una conexión del pool ni un snapshot.
+            await session.commit()
             async with httpx.AsyncClient(
                 timeout=REQUEST_TIMEOUT_S, transport=transport
             ) as client:

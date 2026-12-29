@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 
 from jobhunt_core.tests import test_integration_api as api
+from jobhunt_core.tests import test_integration_api_harvest as harvest
 from jobhunt_core.tests.test_integration_api import db  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
@@ -146,6 +147,34 @@ def test_catalog_can_hide_what_the_profile_dismissed(db):  # noqa: F811
 
     _, _, other = api._issue(factory, created, "tenant-ajeno", SCOPES)
     assert api._api(factory, url + str(pid), token=other).status_code == 404
+
+
+def test_source_recent_can_hide_what_the_profile_dismissed(db):  # noqa: F811
+    factory, created, pid, _vacs, token = seed(db)
+    source, _ = harvest._seed_source(factory, created, scopes=1)
+    for title in ("Uno", "Dos", "Tres"):
+        harvest._seed_listing(
+            factory, created, source, content={"title": title}, raw={}
+        )
+    url = f"/v1/harvest/sources/{source}/recent?item_limit=2"
+
+    def recent(path, auth=token):
+        r = api._api(factory, path, token=auth)
+        assert r.status_code == 200
+        return r.json()["total"], [i["vacancy_id"] for i in r.json()["items"]]
+
+    total, first = recent(url)
+    assert total == 3 and len(first) == 2
+    dismissals(factory, pid, token, first[:1], "dismiss")
+
+    assert recent(url) == (total, first), "sin perfil no se excluye nada"
+    total, left = recent(f"{url}&exclude_dismissed_for={pid}")
+    assert total == 2 and len(left) == 2, "la página se completa con la siguiente"
+    assert first[0] not in left
+
+    _, _, other = api._issue(factory, created, "tenant-ajeno", SCOPES)
+    foreign = api._api(factory, f"{url}&exclude_dismissed_for={pid}", token=other)
+    assert foreign.status_code == 404
 
 
 def test_dismissals_require_ownership_and_bounded_batches(db):  # noqa: F811

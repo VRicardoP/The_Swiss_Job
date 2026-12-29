@@ -15,9 +15,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from config import settings
+from core.rate_limit import limiter
 from core.security import get_current_user
 from database import get_db
-from models.job import Job
 from models.document_delivery import DocumentDelivery
 from models.match_result import MatchResult
 from models.user import User
@@ -85,31 +85,26 @@ async def _resume_operation(db, body, user_id):
 
 
 async def _load_job(db, job_hash: str):
-    """Oferta del catálogo activo (hash del core) o de la tabla local (md5 legacy)."""
-    if len(job_hash) > 32:
-        catalog = await resolve_catalog(db)
-        await db.commit()  # release the profile read transaction before HTTP
-        try:
-            job = await catalog.get(job_hash)
-        except CatalogUnavailableError:
-            raise HTTPException(
-                status_code=503, detail="Catalog temporarily unavailable."
-            ) from None
-        except CatalogUnsupportedError:
-            raise HTTPException(
-                status_code=501, detail="Offer unavailable on the active catalog."
-            ) from None
-    else:
-        job = (
-            await db.execute(select(Job).where(Job.hash == job_hash))
-        ).scalar_one_or_none()
+    """Oferta del catálogo del core, por su UUID o por la referencia de 32
+    caracteres con la que viajan las de colegio y los enlaces antiguos (R-19:
+    ésas se buscaban en `jobs`, que no recibe altas desde el 11-10-2026)."""
+    catalog = await resolve_catalog(db)
+    await db.commit()  # release the profile read transaction before HTTP
+    try:
+        job = await catalog.get(job_hash)
+    except CatalogUnavailableError:
+        raise HTTPException(
+            status_code=503, detail="Catalog temporarily unavailable."
+        ) from None
+    except CatalogUnsupportedError:
+        raise HTTPException(
+            status_code=501, detail="Offer unavailable on the active catalog."
+        ) from None
     if job is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Job not found.",
         )
-
-    # Load match data if available (for matching/missing skills)
     return job
 
 
@@ -203,6 +198,7 @@ async def _store_generated(db, body, user_id, inputs, content):
 @router.post(
     "/generate", response_model=GeneratedDocumentResponse | DocumentOperationResponse
 )
+@limiter.limit("3/minute")
 async def generate_document(
     request: Request,
     body: GenerateDocumentRequest,
@@ -239,6 +235,8 @@ async def generate_document(
     # The catalog can serve core UUIDs with no local Job. Preserve that
     # reference; generation must not create a second copy of the corpus.
     job = await _load_job(db, body.job_hash)
+    # Sólo las referencias antiguas tienen fila aquí: el core no calcula estas
+    # skills (EvaluationDTO las sirve siempre nulas), así que no hay otra fuente.
     match_result = (
         await db.execute(
             select(MatchResult).where(

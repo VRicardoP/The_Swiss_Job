@@ -4,6 +4,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from sqlalchemy import select
 from models.job import Job
 from routers.documents import _load_job
 from services.catalog import CoreUnavailableError
+from services.catalog.core_client import CoreCatalog
 
 
 @pytest.mark.anyio
@@ -55,3 +57,28 @@ def test_document_reference_rejects_noncanonical_long_ids(ref):
 
     with pytest.raises(ValidationError):
         GenerateDocumentRequest(job_hash=ref, doc_type="cv")
+
+
+@pytest.mark.anyio
+async def test_school_reference_resolves_through_core(db_session, monkeypatch):
+    """R-19: una oferta de colegio viaja con 32 hex y no está en `jobs`."""
+    ref, vacancy_id = uuid.uuid4().hex, uuid.uuid4()
+
+    def handler(request):
+        if request.url.path == "/v1/listing-references":
+            assert request.url.params["external_id"] == ref
+            return httpx.Response(200, json={"vacancy_id": str(vacancy_id)})
+        assert request.url.path == f"/v1/vacancies/{vacancy_id}"
+        return httpx.Response(
+            200, json={"id": str(vacancy_id), "title": "Primary Teacher"}
+        )
+
+    catalog = CoreCatalog(
+        client_factory=lambda: httpx.AsyncClient(
+            base_url="http://core.test/v1", transport=httpx.MockTransport(handler)
+        )
+    )
+    monkeypatch.setattr(
+        "routers.documents.resolve_catalog", AsyncMock(return_value=catalog)
+    )
+    assert (await _load_job(db_session, ref)).title == "Primary Teacher"

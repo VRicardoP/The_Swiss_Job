@@ -44,9 +44,11 @@ async def _resolve(batch: int) -> dict[str, Any]:
         titulos = await language_store.pending_titles(db, batch)
         if not titulos:
             return {"resolved": 0, "pending_left": 0}
-        # La detección es lo ÚNICO caro de esta tarea y es CPU pura: se hace
-        # aquí, en el worker, nunca en el camino de una petición.
-        resueltos = {t: (LanguageDetector._detect_language(t) or "") for t in titulos}
+    # La detección es lo ÚNICO caro de esta tarea y es CPU pura: se hace aquí, en
+    # el worker, nunca en el camino de una petición. Y entre dos sesiones: son
+    # ~25 s que no pueden dejar una transacción abierta (R-23).
+    resueltos = {t: (LanguageDetector._detect_language(t) or "") for t in titulos}
+    async with task_session() as db:
         await language_store.store_resolved(db, resueltos)
         quedan = await language_store.pending_count(db)
 

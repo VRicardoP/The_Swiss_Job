@@ -13,11 +13,11 @@ import logging
 import uuid
 from typing import Any
 
-import httpx
 import sqlalchemy as sa
 
 from jobhunt_core.celery_app import celery_app
 from jobhunt_core.database import task_session_factory
+from jobhunt_core.harvest.outbound import harvest_client
 from jobhunt_core.harvest.provider import ProviderConfigError
 from jobhunt_core.harvest.providers import UnknownProviderError, get_provider
 from jobhunt_core.harvest.runner import run_scope
@@ -45,6 +45,10 @@ TWELVE_HOUR_SOURCES = frozenset(
 )
 # Fuentes de cuota de pago: una pasada por semana (JSearch cobra por página).
 WEEKLY_SOURCES = frozenset({"jsearch"})
+# Lo que un intento puede tardar en empezar tras su despacho (cola y reintento).
+# Sin restarlo, el backoff de N horas nunca vence en el despacho de N horas
+# después y dura siempre una ventana de más (R-07).
+BACKOFF_START_TOLERANCE_S = 15 * 60
 
 
 @celery_app.task(name="jobhunt.harvest.run_scope", bind=True, max_retries=1)
@@ -93,9 +97,11 @@ def run_scope_task(
         # Transitorios (HTTP, BD): AQUÍ sí retry.
         logger.error("harvest.run_scope %s falló: %s", scope_id, exc)
         raise self.retry(exc=exc, countdown=120)
-    if result.status == "error":
+    if result.status == "error" and result.blocked_with is None:
         # 'stale'/'skipped'/'partial'/'not_found' NO se reintentan (no son
-        # fallos de fuente).
+        # fallos de fuente). Un BLOQUEO del portal tampoco (R-06): insistir a
+        # los 120 s es lo que nos pide que no hagamos, y contaría doble en el
+        # kill-switch. Espera a la ventana siguiente.
         raise self.retry(exc=RuntimeError(result.error or "run error"), countdown=120)
     return {
         "scope_id": result.scope_id,
@@ -105,6 +111,7 @@ def run_scope_task(
         # Sin esto, un 'partial' por fallo a mitad de barrido era indistinguible en el
         # resultado Celery de un 'partial' por tope de páginas (auditoría G10 P3-3).
         "error": result.error,
+        "blocked_with": result.blocked_with,
     }
 
 
@@ -257,7 +264,7 @@ def backoff_elapsed(
     return (
         delay == 0
         or seconds_since_attempt is None
-        or seconds_since_attempt >= delay * 3600
+        or seconds_since_attempt >= delay * 3600 - BACKOFF_START_TOLERANCE_S
     )
 
 
@@ -423,7 +430,7 @@ async def _run_scope_impl(
         )
         try:
             async with heartbeat:
-                async with httpx.AsyncClient() as http:
+                async with harvest_client() as http:
                     result = await run_scope(
                         scope_id,
                         provider,

@@ -40,7 +40,7 @@ async def list_filters(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        return await CoreAdmissionFilters(db).current()
+        return await CoreAdmissionFilters(db).current(current_user.id)
     except CoreUnavailableError as exc:
         raise _unavailable(exc) from exc
 
@@ -52,7 +52,7 @@ async def preview_filter(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        return await CoreAdmissionFilters(db).preview(body.pattern)
+        return await CoreAdmissionFilters(db).preview(current_user.id, body.pattern)
     except CoreUnavailableError as exc:
         raise _unavailable(exc) from exc
 

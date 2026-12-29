@@ -20,6 +20,14 @@ class TestGroqServiceAvailability:
             service = GroqService()
             assert service.is_available is False
 
+    def test_one_bounded_client_per_process(self, monkeypatch):
+        """R-22: acotado y sin reintentos, y el mismo para dos peticiones."""
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "k")
+        with patch("groq.Groq") as sdk:
+            first, second = GroqService(), GroqService()
+        sdk.assert_called_once_with(api_key="k", timeout=30.0, max_retries=0)
+        assert first.client is second.client
+
     def test_available_with_client_set(self):
         svc = GroqService.__new__(GroqService)
         svc.client = MagicMock()

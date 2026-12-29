@@ -1,0 +1,39 @@
+{
+  "profile": {
+    "title": "Example Specialist | Fictional Profile",
+    "skills": [
+      "Example Skill",
+      "Another Skill"
+    ],
+    "languages": [
+      "English",
+      "German"
+    ],
+    "locations": [
+      "Remote",
+      "Zurich"
+    ],
+    "salary_min": 50000,
+    "salary_max": 90000,
+    "remote_pref": "any",
+    "score_weights": {
+      "embedding": 0.35,
+      "language": 0.15,
+      "llm": 0.25,
+      "recency": 0.15,
+      "salary": 0.07,
+      "location": 0.03
+    }
+  },
+  "saved_searches": [
+    {
+      "name": "Example search",
+      "filters": {
+        "q": "example OR sample",
+        "remote_only": true
+      },
+      "min_score": 30,
+      "notify_frequency": "daily"
+    }
+  ]
+}

@@ -251,13 +251,6 @@ def _stub(record: dict) -> dict | None:
     return stub
 
 
-def _records(html: str) -> list[dict]:
-    parser = _Records()
-    parser.feed(html)
-    parser.close()
-    return [stub for record in parser.records if (stub := _stub(record))]
-
-
 def _detail(html: str) -> dict:
     parser = _Detail()
     parser.feed(html)

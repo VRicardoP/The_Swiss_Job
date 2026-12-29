@@ -14,7 +14,7 @@ import {
   FileText,
 } from "lucide-react";
 import useAuthStore from "../stores/authStore";
-import { useLogout } from "../hooks/useAuth";
+import { useLogout, useRegistration } from "../hooks/useAuth";
 import NotificationBell from "./NotificationBell";
 import { Button, Avatar, cn } from "./ui";
 
@@ -224,6 +224,7 @@ export default function Navbar() {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
   const logout = useLogout();
+  const registration = useRegistration();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -270,13 +271,15 @@ export default function Navbar() {
                 >
                   Log in
                 </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => navigate("/register")}
-                >
-                  Get started
-                </Button>
+                {registration.enabled && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => navigate("/register")}
+                  >
+                    Get started
+                  </Button>
+                )}
               </>
             )}
           </div>

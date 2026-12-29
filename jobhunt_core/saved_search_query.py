@@ -141,9 +141,3 @@ def matching_query(
         + " ORDER BY v.created_at, v.id"
     )
     return sa.text(sql), params
-
-
-async def matching_vacancies(session, filters: dict):
-    """Return the complete matching set, without mutating any user state."""
-    sql, params = matching_query(filters)
-    return (await session.execute(sql, params)).all()

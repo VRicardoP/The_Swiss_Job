@@ -33,10 +33,6 @@ logger = logging.getLogger(__name__)
 # fragmento o ciclo siguiente. Los límites de Celery NO se suben: están atados
 # al visibility_timeout del canal.
 MATERIALIZE_FRAGMENT_SECONDS = 1200.0
-# Presupuesto de CICLO predeclarado (3d21bb4): techo de la suma de fragmentos
-# de un mismo (perfil, política) dentro de una jornada. Es contable, no un
-# time-limit: cada fragmento se acota por MATERIALIZE_FRAGMENT_SECONDS.
-MATERIALIZE_BUDGET_SECONDS = 3600.0
 
 
 # A-34: la tanda es diaria (beat de las 06:15). Un trabajo que no se atendió en

@@ -5,7 +5,8 @@ import sqlalchemy as sa
 # The aggregate and the light "recent" read share these fragments, so both
 # keep one definition of a row, of the latest observation and of the order.
 
-_ROW_COLUMNS = """      SELECT i.id AS incarnation_id, sl.external_id, i.url, i.apply_url,
+_ROW_COLUMNS = """      SELECT i.id AS incarnation_id, v.id AS vacancy_id,
+             sl.external_id, i.url, i.apply_url,
              i.first_seen_at, i.last_seen_at,
              o.content->>'title' AS title,
              o.content->>'company' AS company,
@@ -162,6 +163,7 @@ _SOURCE_META = """    source_meta AS (
 
 _RECENT_HEAD = """    recent AS (
       SELECT jsonb_build_object(
+               'vacancy_id', vacancy_id,
                'external_id', external_id,
                'provider_id', provider_id,
                'url', url,
@@ -393,7 +395,12 @@ _SOURCE_RECENT_SQL = sa.text(
         "        WHERE r.incarnation_id=i.id\n"
         f"          AND :source IN {_RAW_ORDERED_SOURCES}\n",
     )
-    + "      WHERE s.name=:source\n    ),\n"
+    + "      WHERE s.name=:source\n"
+    # Antes del LIMIT, para que la página venga completa. Sin perfil, el
+    # subconjunto es vacío y no excluye nada.
+    + "        AND v.id NOT IN (SELECT ds.vacancy_id FROM profile_vacancy_state ds\n"
+    + "                         WHERE ds.profile_id=CAST(:dismissed_for AS uuid)\n"
+    + "                           AND ds.dismissed_at IS NOT NULL)\n    ),\n"
     + "    chosen AS (\n"
     + "      SELECT incarnation_id FROM candidates\n"
     + _RECENT_ORDER_LIMIT
@@ -470,14 +477,21 @@ async def fetch_source_aggregate(
     }
 
 
-async def fetch_source_recent(session, source: str, *, item_limit: int, lease: int):
+async def fetch_source_recent(
+    session, source: str, *, item_limit: int, lease: int, dismissed_for=None
+):
     """Same items, total, freshness and harvest state as the aggregate, without
     its per-dimension counts."""
     row = (
         (
             await session.execute(
                 _SOURCE_RECENT_SQL,
-                {"source": source, "item_limit": item_limit, "lease": lease},
+                {
+                    "source": source,
+                    "item_limit": item_limit,
+                    "lease": lease,
+                    "dismissed_for": dismissed_for,
+                },
             )
         )
         .mappings()

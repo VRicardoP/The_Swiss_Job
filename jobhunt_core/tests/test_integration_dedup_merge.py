@@ -610,3 +610,235 @@ def test_any_scope_running_uses_the_lease(db):
     assert vivo is True
     assert colgado is False  # worker muerto: no bloquea para siempre
     assert terminado is False
+
+
+# ---------------------------------------------------------------------------
+# R-02 — la ganadora muere y la perdedora sigue publicada
+# ---------------------------------------------------------------------------
+
+_INCS = (
+    "(SELECT i.id FROM source_listing_incarnations i "
+    " JOIN source_listings l ON l.id = i.source_listing_id "
+    " WHERE l.external_id = ANY(:e))"
+)
+
+
+def _sweep(factory):
+    from jobhunt_core.archive import archive_sweep
+
+    async def go():
+        async with factory() as s:
+            out = await archive_sweep(s)
+            await s.commit()
+            return out
+
+    return asyncio.run(go())
+
+
+def _die_closed(factory, scope, *exts):
+    """Rama 1: el portal la cerró hace más que la gracia."""
+    _sql(
+        factory,
+        "UPDATE source_listing_incarnations SET ended_at = now() - interval '9 days' "
+        f"WHERE id IN {_INCS}",
+        {"e": list(exts)},
+    )
+
+
+def _die_stale(factory, scope, *exts):
+    """Rama 2: activa, pero sin verse desde hace más de 120 días."""
+    _sql(
+        factory,
+        "UPDATE source_listing_incarnations "
+        "SET last_seen_at = now() - interval '121 days' "
+        f"WHERE id IN {_INCS}",
+        {"e": list(exts)},
+    )
+
+
+def _die_absent(factory, scope, *exts):
+    """Rama 0: ausente en los N últimos barridos exhaustivos de su fuente."""
+    _sql(
+        factory,
+        "UPDATE source_listing_incarnations "
+        "SET last_seen_at = now() - interval '2 days' "
+        f"WHERE id IN {_INCS}",
+        {"e": list(exts)},
+    )
+    _sql(
+        factory,
+        "INSERT INTO source_scope_state (scope_id, exhaustive_sweep_at) "
+        "VALUES (:s, ARRAY[now(), now(), now()]) ON CONFLICT (scope_id) "
+        "DO UPDATE SET exhaustive_sweep_at = EXCLUDED.exhaustive_sweep_at",
+        {"s": scope},
+    )
+
+
+def _catalog(factory, token, q):
+    """Lo que SIRVE `GET /v1/vacancies`: {vacante: url del enlace primario}."""
+    from jobhunt_core.tests.test_integration_api import _api
+
+    r = _api(factory, f"/v1/vacancies?q={q}", token)
+    assert r.status_code == 200, r.text
+    return {i["id"]: i["primary_listing"]["url"] for i in r.json()["items"]}
+
+
+def _state(factory, vid):
+    return _sql(
+        factory,
+        "SELECT merged_into, archived_at, archived_reason FROM vacancies WHERE id = :v",
+        {"v": vid},
+        "one",
+    )
+
+
+def _merged_pair(factory, made):
+    """(tag, scope de la ganadora, ganadora, perdedora viva, token de API)."""
+    from jobhunt_core.tests.test_integration_api import _issue
+
+    t = _tag()
+    native = _source(factory, made, "dm-win")
+    legacy = _source(factory, made, "legacy:dm-lose")
+    _harvest(factory, native, _offer(f"{t}-w", title=f"Engineer {t}"))
+    _harvest(factory, legacy, _offer(f"{t}-l", title=f"Engineer {t}"))
+    w, lo = _vac(factory, f"{t}-w"), _vac(factory, f"{t}-l")
+    _pair(factory, w, lo)
+    _merge_all(factory)
+    assert _merged_into(factory, lo) == w
+    _cid, _kid, token = _issue(factory, made, f"r02-{t}", ["vacancies:read"])
+    assert _catalog(factory, token, t) == {str(w): f"https://x.test/{t}-w"}
+    return t, native, w, lo, token
+
+
+@pytest.mark.parametrize("die", [_die_closed, _die_stale, _die_absent])
+def test_dead_winner_is_relieved_by_its_live_loser(db, die):
+    """La oferta sigue en el catálogo CON EL ENLACE VIVO, el estado del usuario
+    va con ella y el id antiguo sigue resolviendo. No basta con mirar
+    `archived_at`: la ganadora sin archivar se servía con el enlace muerto."""
+    from jobhunt_core import applications
+
+    factory, made = db
+    t, scope, w, lo, token = _merged_pair(factory, made)
+    pid = _profile(factory, made)
+    _sql(
+        factory,
+        "INSERT INTO profile_vacancy_state (profile_id, vacancy_id, saved_at) "
+        "VALUES (:p, :v, now())",
+        {"p": pid, "v": w},
+    )
+    die(factory, scope, f"{t}-w")
+
+    assert _sweep(factory)["relevadas"] == 1
+
+    assert _catalog(factory, token, t) == {str(lo): f"https://x.test/{t}-l"}
+    assert _merged_into(factory, w) == lo and _merged_into(factory, lo) is None
+    saved = _sql(
+        factory,
+        "SELECT vacancy_id FROM profile_vacancy_state "
+        "WHERE profile_id = :p AND saved_at IS NOT NULL",
+        {"p": pid},
+        "scalars",
+    )
+    assert list(saved) == [lo]
+
+    async def resolve():
+        async with factory() as s:
+            return await applications.resolve_direct(s, w)
+
+    assert asyncio.run(resolve()) == lo
+    assert _sweep(factory)["relevadas"] == 0  # idempotente
+
+    # Cuando muere también la relevista, la oferta se archiva de verdad.
+    _die_closed(factory, scope, f"{t}-l")
+    assert _sweep(factory)["archivadas_muertas"] == 1
+    assert _catalog(factory, token, t) == {}
+
+
+@pytest.mark.parametrize("die", [_die_closed, _die_stale])
+def test_winner_is_archived_when_no_loser_is_published(db, die):
+    """Control: si tampoco vive la perdedora, no hay relevo ni resurrección."""
+    factory, made = db
+    t, scope, w, lo, token = _merged_pair(factory, made)
+    die(factory, scope, f"{t}-w", f"{t}-l")
+    r = _sweep(factory)
+    assert r["relevadas"] == 0
+    assert _state(factory, w).archived_at is not None
+    assert _merged_into(factory, lo) == w
+    assert _catalog(factory, token, t) == {}
+
+
+def test_relief_repoints_the_whole_group_in_one_hop(db):
+    """Con varias perdedoras, sólo releva una viva; las demás la siguen."""
+    factory, made = db
+    t, scope, w, lo, token = _merged_pair(factory, made)
+    other = _source(factory, made, "legacy:dm-third")
+    _harvest(factory, other, _offer(f"{t}-x", title=f"Engineer {t}"))
+    x = _vac(factory, f"{t}-x")
+    _pair(factory, w, x)
+    _merge_all(factory)
+    assert _merged_into(factory, x) == w
+    _die_closed(factory, scope, f"{t}-w", f"{t}-l")
+    _sweep(factory)
+    assert _merged_into(factory, x) is None
+    assert _merged_into(factory, w) == x and _merged_into(factory, lo) == x
+    assert _catalog(factory, token, t) == {str(x): f"https://x.test/{t}-x"}
+
+
+def test_filtered_winner_keeps_its_live_loser_hidden(db):
+    """Lo que retiró un filtro compartido no vuelve por la perdedora, y la
+    purga no se lleva una vacante que participa en una fusión."""
+    from jobhunt_core import admission_filters, vacancy_purge
+
+    factory, made = db
+    t, scope, w, lo, token = _merged_pair(factory, made)
+
+    async def filtrar():
+        async with factory() as s:
+            await admission_filters.declare(s, [f"Engineer {t}"])
+            await admission_filters.archive_filtered(s)
+            await s.commit()
+
+    try:
+        asyncio.run(filtrar())
+        assert _state(factory, w).archived_reason.startswith("filter:")
+        assert _sweep(factory)["relevadas"] == 0
+        assert _catalog(factory, token, t) == {}
+        assert _merged_into(factory, lo) == w
+        _sql(
+            factory,
+            "UPDATE vacancies SET archived_at = now() - interval '9 days' WHERE id = :v",
+            {"v": w},
+        )
+
+        async def purgar():
+            async with factory() as s:
+                await vacancy_purge.purge_batch(s)
+                await s.commit()
+
+        asyncio.run(purgar())
+        assert _merged_into(factory, lo) == w
+    finally:
+        _sql(
+            factory,
+            "DELETE FROM admission_filters WHERE pattern = :p",
+            {"p": f"Engineer {t}"},
+        )
+
+
+def test_relieved_winner_is_never_purged(db):
+    """La ganadora relevada queda fusionada y sin archivar: la purga no la ve,
+    y borrarla dejaría sin destino los ids que guardan los clientes."""
+    from jobhunt_core import vacancy_purge
+
+    factory, made = db
+    t, scope, w, lo, _token = _merged_pair(factory, made)
+    _die_closed(factory, scope, f"{t}-w")
+    _sweep(factory)
+
+    async def purgar():
+        async with factory() as s:
+            await vacancy_purge.purge_batch(s)
+            await s.commit()
+
+    asyncio.run(purgar())
+    assert _merged_into(factory, w) == lo

@@ -527,3 +527,42 @@ async def test_una_coincidencia_de_version_renueva_el_sello(monkeypatch):
     assert core_client._warm_cache_is_fresh(core_client._feed_verified_at[str(pid)]), (
         "la coincidencia de versión no renovó el sello del atajo por categoría"
     )
+
+
+class _ClienteInvalidado(_Cliente):
+    """Invalida el perfil mientras viaja la página `en`, `veces` seguidas."""
+
+    def __init__(self, paginas, pid, en, veces):
+        super().__init__(paginas)
+        self.pid, self.en, self.veces = pid, en, veces
+
+    async def get(self, url, params=None, headers=None):
+        resp = await super().get(url, params=params, headers=headers)
+        if not url.endswith("/version") and self.peticiones_pagina >= self.en:
+            if self.veces:
+                self.veces -= 1
+                core_client.clear_feed_cache(self.pid)
+        return resp
+
+
+async def test_una_invalidacion_a_mitad_repite_la_pagina_y_no_se_cachea():
+    """R-21: un «me interesa» con el recorrido en vuelo daba un 503. Se repite
+    la página, pero lo recorrido no pasa por confirmado."""
+    pid = uuid.uuid4()
+    cliente = _ClienteInvalidado(_paginas(3, 10, 30), pid, en=2, veces=1)
+
+    items, total = await _matching(cliente)._fetch_full_feed(pid)
+
+    assert (len(items), total) == (30, 30)
+    assert cliente.peticiones_pagina == 4
+    assert str(pid) not in core_client._feed_cache
+    assert str(pid) not in core_client._feed_verified_at
+
+
+async def test_dos_invalidaciones_seguidas_de_la_misma_pagina_fallan():
+    """El reintento es UNO: no se persigue a un perfil que no para de cambiar."""
+    pid = uuid.uuid4()
+    cliente = _ClienteInvalidado(_paginas(3, 10, 30), pid, en=2, veces=2)
+    with pytest.raises(core_client.CoreUnavailableError, match="invalidated"):
+        await _matching(cliente)._fetch_full_feed(pid)
+    assert cliente.peticiones_pagina == 3

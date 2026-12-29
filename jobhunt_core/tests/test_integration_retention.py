@@ -326,3 +326,54 @@ def test_la_purga_es_idempotente_y_esta_acotada_por_pasada(monkeypatch):
             assert await _cuenta(s, "integration_outbox", event_id=e) == 0
 
     _en_transaccion_deshecha(escenario)
+
+
+async def _run_de_cosecha(s, scope_id, *, run_dias: int, scope_dias: int) -> uuid.UUID:
+    run_id = uuid.uuid4()
+    await s.execute(
+        sa.text(
+            "INSERT INTO harvest_runs (id, started_at, status) "
+            "VALUES (:r, now() - make_interval(days => :d), 'ok')"
+        ),
+        {"r": run_id, "d": run_dias},
+    )
+    await s.execute(
+        sa.text(
+            "INSERT INTO source_harvest_runs (run_id, scope_id, started_at, status) "
+            "VALUES (:r, :sc, now() - make_interval(days => :d), 'ok')"
+        ),
+        {"r": run_id, "sc": scope_id, "d": scope_dias},
+    )
+    return run_id
+
+
+def test_los_runs_de_cosecha_caen_a_los_90_dias():
+    """R-14: crecían sin cota (~50.000 filas/año) y cada despacho las agrupa
+    enteras. El run padre sólo cae cuando no le queda ningún scope: un reintento
+    re-arma la fila del scope con `started_at` nuevo y el padre conserva el suyo."""
+
+    async def escenario(s):
+        source_id, scope_id = uuid.uuid4(), uuid.uuid4()
+        await s.execute(
+            sa.text("INSERT INTO sources (id, name, tier) VALUES (:i, :n, 0)"),
+            {"i": source_id, "n": f"retencion-{source_id.hex}"},
+        )
+        await s.execute(
+            sa.text(
+                "INSERT INTO harvest_scopes (id, source_id, params, tier) "
+                "VALUES (:i, :s, '{}'::jsonb, 0)"
+            ),
+            {"i": scope_id, "s": source_id},
+        )
+        viejo = await _run_de_cosecha(s, scope_id, run_dias=91, scope_dias=91)
+        rearmado = await _run_de_cosecha(s, scope_id, run_dias=91, scope_dias=1)
+        reciente = await _run_de_cosecha(s, scope_id, run_dias=89, scope_dias=89)
+
+        result = await purge_retention(s)
+
+        assert result["scopes_de_run"] == 1 and result["runs_de_cosecha"] == 1
+        for run_id, quedan in ((viejo, 0), (rearmado, 1), (reciente, 1)):
+            assert await _cuenta(s, "source_harvest_runs", run_id=run_id) == quedan
+            assert await _cuenta(s, "harvest_runs", id=run_id) == quedan
+
+    _en_transaccion_deshecha(escenario)

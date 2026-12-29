@@ -14,6 +14,7 @@ import {
   useUploadCV,
   useDeleteCV,
 } from "../hooks/useProfile";
+import ChangePasswordForm from "../components/ChangePasswordForm";
 import TagList from "../components/TagList";
 import CvAnalysisBanner from "../components/CvAnalysisBanner";
 import { useCvAnalysis } from "../hooks/useCvAnalysis";
@@ -323,6 +324,12 @@ export default function ProfilePage() {
           </label>
         </SectionCard>
 
+        <SectionCard
+          title="Password"
+          description="Changing it signs you out everywhere, including here."
+        >
+          <ChangePasswordForm />
+        </SectionCard>
       </div>
 
       {/* Sticky save bar */}

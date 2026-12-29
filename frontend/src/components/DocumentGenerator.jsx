@@ -54,7 +54,7 @@ function MarkdownRenderer({ content }) {
   return (
     <div
       className="max-w-none font-sans"
-      dangerouslySetInnerHTML={{ __html: sanitizeHtml(wrapped) }}
+      dangerouslySetInnerHTML={{ __html: sanitizeHtml(wrapped, { allowedAttr: ["class"] }) }}
     />
   );
 }
@@ -63,6 +63,7 @@ function DocumentGenerator({ jobHash, jobTitle, jobCompany, library = false }) {
   const [language, setLanguage] = useState("en");
   const [activeDoc, setActiveDoc] = useState(null);
   const [operationNotice, setOperationNotice] = useState(null);
+  const [pdfError, setPdfError] = useState(null);
   const [cursors, setCursors] = useState([null]);
   const userId = useAuthStore((s) => s.user?.id);
   const operationKey = `document-operation:${userId}:${jobHash}`;
@@ -104,22 +105,27 @@ function DocumentGenerator({ jobHash, jobTitle, jobCompany, library = false }) {
 
   async function handleDownloadPDF() {
     if (!printRef.current || !activeDoc) return;
-    const html2pdf = (await import("html2pdf.js")).default;
+    setPdfError(null);
     const element = printRef.current;
     const docLabel = activeDoc.doc_type === "cv" ? "CV" : "Cover_Letter";
     const filename = `${docLabel}_${activeDoc.job_company || jobCompany || "Company"}_${activeDoc.job_title || jobTitle || "Position"}.pdf`
       .replace(/\s+/g, "_")
       .replace(/[^a-zA-Z0-9_.-]/g, "");
 
-    html2pdf()
-      .set({
-        margin: [12, 12, 12, 12],
-        filename,
-        html2canvas: { scale: 2 },
-        jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-      })
-      .from(element)
-      .save();
+    try {
+      const html2pdf = (await import("html2pdf.js")).default;
+      await html2pdf()
+        .set({
+          margin: [12, 12, 12, 12],
+          filename,
+          html2canvas: { scale: 2 },
+          jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+        })
+        .from(element)
+        .save();
+    } catch (err) {
+      setPdfError(err.message);
+    }
   }
 
   const docs = existingDocs?.data || [];
@@ -238,6 +244,11 @@ function DocumentGenerator({ jobHash, jobTitle, jobCompany, library = false }) {
               Download PDF
             </Button>
           </div>
+          {pdfError && (
+            <p role="alert" className="mb-3 text-sm text-error">
+              Could not generate the PDF: {pdfError}
+            </p>
+          )}
           <div
             ref={printRef}
             className="rounded-lg border border-border bg-white p-8 shadow-card"

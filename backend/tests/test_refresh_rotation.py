@@ -440,3 +440,173 @@ class TestVentanaDeGracia:
             )
         ).scalar()
         assert vivos == 1, f"debería quedar exactamente uno vivo, hay {vivos}"
+
+    async def test_TRES_pestanas_con_el_mismo_refresh_sobreviven(
+        self, client: AsyncClient
+    ):
+        """R-17: la tercera encuentra canjeado también al sucesor directo."""
+        rt = (await _alta(client))["refresh_token"]
+        respuestas = [
+            await client.post("/api/v1/auth/refresh", json={"refresh_token": rt})
+            for _ in range(3)
+        ]
+        assert [r.status_code for r in respuestas] == [200, 200, 200]
+
+        siguiente = await client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": respuestas[-1].json()["refresh_token"]},
+        )
+        assert siguiente.status_code == 200
+
+    async def test_con_tres_pestanas_FUERA_de_la_ventana_cae_la_familia(
+        self, client: AsyncClient, db_session
+    ):
+        """Seguir la cadena no relaja la señal de robo: pasada la ventana del
+        token PRESENTADO da igual que la punta esté sana."""
+        from datetime import timedelta
+
+        from config import settings
+        from core.security import decode_token_payload
+        from models.refresh_token import RefreshToken
+
+        rt = (await _alta(client))["refresh_token"]
+        for _ in range(3):
+            ultima = await client.post(
+                "/api/v1/auth/refresh", json={"refresh_token": rt}
+            )
+        jti = uuid.UUID(decode_token_payload(rt, expected_type="refresh")["jti"])
+        await db_session.execute(
+            sa.update(RefreshToken)
+            .where(RefreshToken.jti == jti)
+            .values(
+                revoked_at=RefreshToken.revoked_at
+                - timedelta(seconds=settings.REFRESH_GRACE_SECONDS + 1)
+            )
+        )
+        await db_session.commit()
+
+        for token in (rt, ultima.json()["refresh_token"]):
+            r = await client.post("/api/v1/auth/refresh", json={"refresh_token": token})
+            assert r.status_code == 401
+
+    async def test_en_gracia_con_la_punta_caducada_se_revoca_SU_familia(
+        self, client: AsyncClient, db_session
+    ):
+        """La gracia no perdona una punta muerta: el corte alcanza a la familia
+        de la fila presentada (iba contra el id del USUARIO)."""
+        from datetime import datetime, timedelta, timezone
+
+        from models.refresh_token import RefreshToken
+
+        rt = (await _alta(client))["refresh_token"]
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": rt})
+        await db_session.execute(
+            sa.update(RefreshToken)
+            .where(RefreshToken.revoked_at.is_(None))
+            .values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+        )
+        await db_session.commit()
+
+        r = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt})
+        assert r.status_code == 401
+        vivos = await db_session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RefreshToken)
+            .where(RefreshToken.revoked_at.is_(None))
+        )
+        assert vivos == 0
+
+
+class TestCambioDeContrasena:
+    NUEVA = "OtraP@ss2"
+
+    async def _cambiar(self, client, sesion, actual=CREDENCIAL["password"]):
+        return await client.post(
+            "/api/v1/auth/change-password",
+            headers={"Authorization": f"Bearer {sesion['access_token']}"},
+            json={"current_password": actual, "new_password": self.NUEVA},
+        )
+
+    async def _entrar(self, client, sesion, password):
+        r = await client.post(
+            "/api/v1/auth/login",
+            json={"email": sesion["user"]["email"], "password": password},
+        )
+        return r.status_code
+
+    async def test_cambia_la_contrasena_y_cierra_todas_las_sesiones(
+        self, client: AsyncClient
+    ):
+        sesion = await _alta(client)
+        otra = (
+            await client.post(
+                "/api/v1/auth/login",
+                json={
+                    "email": sesion["user"]["email"],
+                    "password": CREDENCIAL["password"],
+                },
+            )
+        ).json()
+
+        assert (await self._cambiar(client, sesion)).status_code == 204
+
+        for caida in (sesion, otra):
+            yo = await client.get(
+                "/api/v1/auth/me",
+                headers={"Authorization": f"Bearer {caida['access_token']}"},
+            )
+            canje = await client.post(
+                "/api/v1/auth/refresh", json={"refresh_token": caida["refresh_token"]}
+            )
+            assert (yo.status_code, canje.status_code) == (401, 401)
+
+        assert await self._entrar(client, sesion, CREDENCIAL["password"]) == 401
+        assert await self._entrar(client, sesion, self.NUEVA) == 200
+
+    async def test_con_la_actual_equivocada_no_cambia_nada(self, client: AsyncClient):
+        sesion = await _alta(client)
+        r = await self._cambiar(client, sesion, actual="no-es-esta")
+        assert r.status_code == 403
+        yo = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {sesion['access_token']}"},
+        )
+        assert yo.status_code == 200
+        assert await self._entrar(client, sesion, CREDENCIAL["password"]) == 200
+
+    async def test_el_corte_alcanza_a_un_canje_en_vuelo(self, client: AsyncClient):
+        """Un canje que aún no ha confirmado no puede dejar vivo su sucesor."""
+        import asyncio
+
+        from core.security import decode_token_payload
+        from models.refresh_token import RefreshToken
+        from models.user import User
+        from services import token_store
+        from tests.conftest import TestSessionLocal
+
+        sesion = await _alta(client)
+        uid = uuid.UUID(sesion["user"]["id"])
+        payload = decode_token_payload(sesion["refresh_token"], expected_type="refresh")
+
+        async def cortar():
+            async with TestSessionLocal() as db:
+                user = await db.get(User, uid)
+                await token_store.revocar_todas_las_sesiones(db, user)
+                await db.commit()
+
+        async with TestSessionLocal() as db:
+            user = await db.get(User, uid)
+            await token_store.rotar(db, user, payload)
+            await db.flush()
+            corte = asyncio.create_task(cortar())
+            await asyncio.sleep(0.3)
+            await db.commit()
+        await corte
+
+        async with TestSessionLocal() as db:
+            vivos = await db.scalar(
+                sa.select(sa.func.count())
+                .select_from(RefreshToken)
+                .where(RefreshToken.revoked_at.is_(None))
+            )
+        assert vivos == 0

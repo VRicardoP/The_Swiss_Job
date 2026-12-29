@@ -41,6 +41,7 @@ def test_task_returns_result_dict():
         "listings": 3,
         "pages": 2,
         "error": None,
+        "blocked_with": None,
     }
 
 

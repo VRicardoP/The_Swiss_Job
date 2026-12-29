@@ -1,11 +1,12 @@
 import { useId, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { useRegister } from "../hooks/useAuth";
+import { useRegister, useRegistration } from "../hooks/useAuth";
 import useAuthStore from "../stores/authStore";
 
 export default function RegisterPage() {
   const token = useAuthStore((s) => s.token);
   const register = useRegister();
+  const registration = useRegistration();
   // A-37: `id` + `htmlFor` en los dos campos. Los `<label>` eran HERMANOS del
   // `<input>`, sin asociación y sin `aria-label`, así que un lector de pantalla
   // anunciaba «edición, en blanco» sin nombre accesible y el clic en la
@@ -23,6 +24,8 @@ export default function RegisterPage() {
   const [gdprConsent, setGdprConsent] = useState(false);
 
   if (token) return <Navigate to="/profile" replace />;
+  if (registration.isLoading) return null;
+  if (!registration.enabled) return <Navigate to="/login" replace />;
 
   const canSubmit =
     email && password.length >= 8 && gdprConsent && !register.isPending;

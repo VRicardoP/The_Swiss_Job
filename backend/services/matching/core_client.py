@@ -415,7 +415,7 @@ _DESCRIPCION_MAX = 500
 def _recortado(items: list[dict]) -> list[dict]:
     recortados = []
     for item in items:
-        vacante = item.get("vacancy")
+        vacante = item.get("vacancy") if isinstance(item, dict) else None
         descripcion = vacante.get("description") if isinstance(vacante, dict) else None
         if isinstance(descripcion, str) and len(descripcion) > _DESCRIPCION_MAX:
             item = {
@@ -986,6 +986,36 @@ class CoreMatching:
         # "sin version fiable se recorre".
         _feed_verified_at[pid] = time.monotonic()
 
+    async def _request_page(
+        self,
+        client: httpx.AsyncClient,
+        core_profile_id: uuid.UUID,
+        params: dict,
+        cache_key: tuple[str, str] | None,
+    ) -> tuple[httpx.Response, tuple[str, dict] | None, bool]:
+        """GET de una página: (respuesta, entrada de caché usada, ¿reintentada?).
+
+        R-21: si el perfil se invalida con la petición en vuelo, la respuesta
+        puede ser anterior a lo que la invalidó y no se sirve. Se pide UNA vez
+        más: un «me interesa» a mitad de una lectura no es un core caído.
+        """
+        pid = str(core_profile_id)
+        for retried in (False, True):
+            generation = (_cache_generation, _profile_generations.get(pid, 0))
+            cached = _etag_cache.get(cache_key) if cache_key else None
+            headers = {"If-None-Match": cached[0]} if cached else {}
+            try:
+                resp = await client.get(
+                    f"/profiles/{core_profile_id}/matches",
+                    params=params,
+                    headers=headers,
+                )
+            except httpx.HTTPError as exc:
+                raise CoreUnavailableError(f"core /v1 inaccesible: {exc}") from exc
+            if generation == (_cache_generation, _profile_generations.get(pid, 0)):
+                return resp, cached, retried
+        raise CoreUnavailableError("core representation invalidated during request")
+
     async def _fetch_page(
         self,
         client: httpx.AsyncClient,
@@ -999,12 +1029,7 @@ class CoreMatching:
         if category is not None:
             page_limit = page_limit or 50
             page_key = f"category:{category}:limit:{page_limit}:{page_key}"
-        if q:
-            page_key = f"q:{q}:{page_key}"
         cache_key = (str(core_profile_id), page_key)
-        generation = (_cache_generation, _profile_generations.get(cache_key[0], 0))
-        cached = _etag_cache.get(cache_key)
-        headers = {"If-None-Match": cached[0]} if cached else {}
         params: dict = {
             "limit": page_limit if category is not None else FEED_PAGE_LIMIT
         }
@@ -1014,16 +1039,10 @@ class CoreMatching:
             params["category"] = category
         if q:
             params["q"] = q
-        try:
-            resp = await client.get(
-                f"/profiles/{core_profile_id}/matches",
-                params=params,
-                headers=headers,
-            )
-        except httpx.HTTPError as exc:
-            raise CoreUnavailableError(f"core /v1 inaccesible: {exc}") from exc
-        if generation != (_cache_generation, _profile_generations.get(cache_key[0], 0)):
-            raise CoreUnavailableError("core representation invalidated during request")
+        # R-20: una búsqueda ni lee ni alimenta la caché; cada texto es otra clave.
+        resp, cached, retried = await self._request_page(
+            client, core_profile_id, params, None if q else cache_key
+        )
         if resp.status_code == 304:
             if cached is None:  # defensivo: 304 sin haber mandado If-None-Match
                 raise CoreUnavailableError("core /v1 devolvio 304 sin cache previa")
@@ -1051,8 +1070,12 @@ class CoreMatching:
                 f"payload no-objeto del core en el feed de {core_profile_id}"
             )
         etag = resp.headers.get("etag")
-        if etag:
+        # Tras un reintento no se guarda: la invalidación pudo ser el borrado del
+        # perfil, y sus datos no deben volver a la caché.
+        if etag and not q and not retried:
             if len(_etag_cache) >= _ETAG_CACHE_MAX:
                 _etag_cache.clear()  # acotado y simple; se rellena con 200s
+            if isinstance(body.get("items"), list):
+                body = {**body, "items": _recortado(body["items"])}
             _etag_cache[cache_key] = (etag, body)
         return body

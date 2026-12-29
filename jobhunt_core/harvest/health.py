@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from jobhunt_core.config import settings
 from jobhunt_core.harvest.admission import ADMISSION_CURSOR_KEY
+from jobhunt_core.harvest.provider import URL_CONFLICTS_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,9 @@ async def check_harvest_health(
     - descarta por falta de fecha más de `CORE_HARVEST_MISSING_DATE_ALERT_RATIO`
       de sus altas, o no puede leer más de `CORE_HARVEST_INVALID_RATIO_MAX` de
       los items que ve (DT-148 E1: antes bastaba UN item ilegible para marcar
-      el barrido incompleto, y eso congelaba `last_complete_at` para siempre).
+      el barrido incompleto, y eso congelaba `last_complete_at` para siempre), o
+    - salta más de esa misma proporción porque su URL ya es de otra oferta de la
+      fuente (R-08).
 
     Devuelve `{"alertas": [...], "scopes": n, "censo": {...}}` JSON-serializable (tarea
     Celery). El censo va SIEMPRE: `scopes` dice cuántos se están mirando, y solo el censo
@@ -237,7 +240,41 @@ def _scope_alerts(
         )
     alertas += _missing_date_alert(row, ratio_max)
     alertas += _invalid_items_alert(row, invalid_ratio_max)
+    alertas += _url_conflicts_alert(row, invalid_ratio_max)
     return alertas
+
+
+def _url_conflicts_alert(row, ratio_max: float) -> list[dict]:
+    """Quinta señal: ofertas que el sink saltó por conflicto de URL (R-08).
+
+    La UNIQUE por fuente impide un segundo slot con la misma URL, así que esas
+    ofertas se pierden en CADA cosecha. Unas pocas son ruido conocido (5-13 por
+    ventana en todo el parque, 2026-12-29); que pase de la proporción que ya se
+    vigila para los ilegibles significa que la fuente ha dejado de dar una URL
+    por oferta. El recuento exacto queda siempre en el cursor del scope.
+    """
+    conflictos = (row.cursor or {}).get(URL_CONFLICTS_KEY)
+    if not conflictos:
+        return []
+    saltadas, lote = conflictos["skipped"], conflictos["batch"]
+    ratio = saltadas / lote
+    if ratio <= ratio_max:
+        return []
+    return [
+        {
+            "code": "cosecha_con_urls_repetidas",
+            "scope_id": str(row.scope_id),
+            "source": row.source,
+            "skipped": saltadas,
+            "batch": lote,
+            "ratio": round(ratio, 3),
+            "msg": (
+                f"scope {row.scope_id} ({row.source}): {saltadas} de {lote} ofertas "
+                f"saltadas porque su URL ya es de otra de la misma fuente "
+                f"({ratio:.0%} > {ratio_max:.0%}) — se pierden en cada cosecha"
+            ),
+        }
+    ]
 
 
 def _invalid_items_alert(row, ratio_max: float) -> list[dict]:
