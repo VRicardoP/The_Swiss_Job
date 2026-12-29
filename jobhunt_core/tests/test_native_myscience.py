@@ -354,7 +354,9 @@ def test_the_listing_parser_reproduces_the_scraper_selectors(monkeypatch):
         record(1, location="Bern / Z&uuml;rich")
         + '<div itemscope><a href="/jobs/id1-x"></a></div>'
     )
-    result, _requests = fetch({1: html}, monkeypatch=monkeypatch)
+    result, _requests = fetch(
+        {1: html}, monkeypatch=monkeypatch, details=detail(logo=False)
+    )
     stubs = [row.payload for row in result.listings]
 
     assert [stub["id"] for stub in stubs] == ["70451"]
