@@ -32,6 +32,13 @@ async def _esperar(condicion, *, plazo=5.0):
     return False
 
 
+@pytest.fixture(autouse=True)
+def _cliente_propio(monkeypatch):
+    """El cliente es global del proceso y su cerrojo se ata al bucle en que se
+    usa; cada test tiene el suyo, así que no puede heredar el del anterior."""
+    monkeypatch.setattr(cache_bus, "_cliente", None)
+
+
 @pytest.fixture
 async def oyente():
     """El «otro proceso»: un `escuchar()` sobre la misma caché de este intérprete."""
@@ -246,3 +253,27 @@ async def test_cableado_watchlist_state_PUBLICA_al_invalidar(monkeypatch):
         "invalidar en local sin publicar deja al otro worker con el estado viejo"
     )
     assert watchlist_state is not None  # el módulo es el que se está probando
+
+
+async def test_el_oyente_suelta_la_conexion_cuando_la_escucha_cae(monkeypatch):
+    """R-23: cada corte de Redis dejaba abierta la conexión del `pubsub`."""
+    reintento = asyncio.Event()
+
+    async def cortado():
+        raise ConnectionError("cortado")
+        yield
+
+    async def sin_pausa(_segundos):
+        reintento.set()
+        await asyncio.Event().wait()
+
+    conexion = cache_bus._conexion()
+    pubsub = conexion.pubsub()
+    monkeypatch.setattr(pubsub, "listen", cortado)
+    monkeypatch.setattr(conexion, "pubsub", lambda: pubsub)
+    monkeypatch.setattr(cache_bus.asyncio, "sleep", sin_pausa)
+
+    tarea = asyncio.create_task(cache_bus.escuchar())
+    await asyncio.wait_for(reintento.wait(), 5)
+    tarea.cancel()
+    assert pubsub.connection is None

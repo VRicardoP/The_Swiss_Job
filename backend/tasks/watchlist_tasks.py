@@ -12,6 +12,7 @@ nunca encontraba nada.
 
 import asyncio
 import logging
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -74,7 +75,9 @@ async def _read_core_source_health(client, source: str) -> _CoreSourceHealth:
     return result
 
 
-async def _core_watchlist_health(client_factory=None) -> list[_CoreSourceHealth]:
+async def _core_watchlist_health(
+    client_factory=None,
+) -> tuple[list[_CoreSourceHealth], list[tuple[str, BaseException]]]:
     from config import settings
     from services.catalog.core_client import default_client_factory
 
@@ -209,31 +212,30 @@ async def _check_health_async(client_factory=None) -> dict[str, Any]:
 
         from config import settings
 
-        r = redis.from_url(settings.REDIS_URL)
-        fresh_issues = [
-            i
-            for i in issues
-            if not r.get(
-                _HEALTH_NOTIFIED_KEY.format(source=i["source"], kind=i["kind"])
-            )
-        ]
-
-        notified = 0
-        if fresh_issues:
-            # 2) Notificar a los usuarios con la watchlist activa
-            from services.schools.preferences import enabled_users
-
-            users = await enabled_users(db)
-            notified = await _notify_users(db, users, fresh_issues)
-            for issue in fresh_issues:
-                r.set(
-                    _HEALTH_NOTIFIED_KEY.format(
-                        source=issue["source"], kind=issue["kind"]
-                    ),
-                    "1",
-                    ex=_HEALTH_NOTIFY_COOLDOWN_SECONDS,
+        with closing(redis.from_url(settings.REDIS_URL)) as r:
+            fresh_issues = [
+                i
+                for i in issues
+                if not r.get(
+                    _HEALTH_NOTIFIED_KEY.format(source=i["source"], kind=i["kind"])
                 )
-        r.close()
+            ]
+
+            notified = 0
+            if fresh_issues:
+                # 2) Notificar a los usuarios con la watchlist activa
+                from services.schools.preferences import enabled_users
+
+                users = await enabled_users(db)
+                notified = await _notify_users(db, users, fresh_issues)
+                for issue in fresh_issues:
+                    r.set(
+                        _HEALTH_NOTIFIED_KEY.format(
+                            source=issue["source"], kind=issue["kind"]
+                        ),
+                        "1",
+                        ex=_HEALTH_NOTIFY_COOLDOWN_SECONDS,
+                    )
 
         return {
             "status": "issues",

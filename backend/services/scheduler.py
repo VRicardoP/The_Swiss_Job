@@ -152,18 +152,21 @@ def setup_schedules() -> None:
         replace_existing=True,
     )
 
+    # R-18: las dos citas de 6 h van por reloj (cron) y no por intervalo. Un
+    # `IntervalTrigger` cuenta desde el arranque, así que cada despliegue o
+    # relevo de líder las aplazaba otras 6 h y podían no correr nunca.
     # Healthcheck de la watchlist: cada 6h
     scheduler.add_job(
         _dispatch_watchlist_health,
-        IntervalTrigger(hours=6),
+        CronTrigger(hour="*/6", minute=15, timezone="Europe/Zurich"),
         id="watchlist_health",
         replace_existing=True,
     )
 
-    # Alerta de ofertas de profesor de primaria (Suiza) → email: cada N horas
+    # Alerta de ofertas de profesor de primaria (Suiza) → email: cada 6h
     scheduler.add_job(
         _dispatch_teacher_alert,
-        IntervalTrigger(hours=settings.SCHEDULER_TEACHER_ALERT_INTERVAL_HOURS),
+        CronTrigger(hour="*/6", minute=35, timezone="Europe/Zurich"),
         id="teacher_alert",
         replace_existing=True,
     )

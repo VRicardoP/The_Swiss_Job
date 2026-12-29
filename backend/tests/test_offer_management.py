@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from services.admission_filters import CoreAdmissionFilters
 from services.matching import core_client
 from services.matching.feedback import CoreFeedback
+from tests.conftest import random_email
 from tests.seeds import seeded  # noqa: F401
 from tests.test_feed_version_cache import _Cliente, _matching, _paginas
 
@@ -77,6 +78,35 @@ async def test_search_facets_are_not_cached():
     assert (await m._fetch_facets(pid, q="sales"))["total"] == 1
     assert seen == [{"q": "sales"}]
     assert core_client._facets_cache == {}
+
+
+async def test_page_cache_ignores_searches_and_trims_descriptions():
+    """R-20: cada texto buscado dejaba en memoria hasta 500 ofertas con su
+    descripción entera."""
+    core_client._etag_cache.clear()
+    body = _paginas(1, 1, 1)[0]
+    body["items"][0]["vacancy"]["description"] = "x" * 5000
+
+    def handler(request):
+        if request.url.path.endswith("/version"):
+            return httpx.Response(503)
+        if request.headers.get("if-none-match"):
+            return httpx.Response(304)
+        return httpx.Response(200, json=body, headers={"etag": '"v1"'})
+
+    m = _matching(None)
+    m._client_factory = mock_factory(handler)
+    pid = uuid.uuid4()
+    for i in range(5):
+        await m._fetch_full_feed(pid, needed=20, q=f"text {i}")
+    assert core_client._etag_cache == {}
+
+    first, _ = await m._fetch_full_feed(pid, needed=20)
+    ((_, cached),) = core_client._etag_cache.values()
+    assert len(cached["items"][0]["vacancy"]["description"]) == 500
+    revalidated, _ = await m._fetch_full_feed(pid, needed=20)
+    assert first == revalidated
+    core_client._etag_cache.clear()
 
 
 async def test_batch_dismiss_sends_one_request_and_maps_refs(seeded, db_session):  # noqa: F811
@@ -197,7 +227,7 @@ async def test_trash_maps_vacancies_to_job_hashes(seeded, db_session):  # noqa: 
 
 
 async def test_shared_filters_need_an_enrolled_profile(seeded, db_session):  # noqa: F811
-    user_id, _, _ = seeded
+    user_id, fake, _ = seeded
     puts = []
 
     def handler(request):
@@ -210,7 +240,7 @@ async def test_shared_filters_need_an_enrolled_profile(seeded, db_session):  # n
     assert refused.value.status_code == 403 and puts == []
 
     assert (await filters.declare(user_id, ["assistant"]))["added"] == 1
-    assert puts == [{"patterns": ["assistant"]}]
+    assert puts == [{"patterns": ["assistant"], "profile_id": str(fake.profile_id)}]
 
 
 async def test_core_rejection_of_a_pattern_reaches_the_user(seeded, db_session):  # noqa: F811
@@ -223,6 +253,47 @@ async def test_core_rejection_of_a_pattern_reaches_the_user(seeded, db_session):
 
     filters = CoreAdmissionFilters(db_session, client_factory=mock_factory(handler))
     with pytest.raises(HTTPException) as rejected:
-        await filters.preview("dev")
+        await filters.preview(user_id, "dev")
     assert rejected.value.status_code == 422
     assert rejected.value.detail == "patrón corto"
+
+
+async def test_filters_and_preview_need_an_enrolled_profile(client):
+    """Una cuenta sin vínculo no lee la lista global ni consulta el corpus."""
+    alta = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": random_email(),
+            "password": "SecureP@ss1",
+            "gdpr_consent": True,
+        },
+    )
+    headers = {"Authorization": f"Bearer {alta.json()['access_token']}"}
+    base = "/api/v1/admission-filters"
+
+    listed = await client.get(base, headers=headers)
+    previewed = await client.post(
+        f"{base}/preview", headers=headers, json={"pattern": "assistant"}
+    )
+    assert (listed.status_code, previewed.status_code) == (403, 403)
+
+
+async def test_core_cap_on_the_list_reaches_the_user(seeded, db_session):  # noqa: F811
+    """El 422 del core al declarar (tope de ofertas retiradas) no es un 5xx."""
+    user_id, _, _ = seeded
+
+    def handler(request):
+        return httpx.Response(
+            422,
+            json={
+                "code": "filter_too_broad",
+                "message": "retiraría el 40 %",
+                "details": {},
+            },
+        )
+
+    filters = CoreAdmissionFilters(db_session, client_factory=mock_factory(handler))
+    with pytest.raises(HTTPException) as rejected:
+        await filters.declare(user_id, ["assistant"])
+    assert rejected.value.status_code == 422
+    assert rejected.value.detail == "retiraría el 40 %"

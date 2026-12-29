@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config import settings
 from core.rate_limit import limiter
 from core.security import (
     decode_token_payload,
@@ -22,6 +23,8 @@ from services import token_store
 from models.user_profile import UserProfile
 from schemas.auth import (
     AuthResponse,
+    PasswordChange,
+    RegistrationStatus,
     TokenRefresh,
     UserLogin,
     UserRegister,
@@ -36,6 +39,12 @@ _HASH_SENUELO = hash_password(uuid.uuid4().hex)
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
+@router.get("/registration", response_model=RegistrationStatus)
+async def registration_status():
+    """Público: el frontend decide con esto si ofrece el alta."""
+    return RegistrationStatus(enabled=settings.REGISTRATION_ENABLED)
+
+
 @router.post(
     "/register",
     response_model=AuthResponse,
@@ -45,6 +54,12 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 async def register(
     request: Request, body: UserRegister, db: AsyncSession = Depends(get_db)
 ):
+    if not settings.REGISTRATION_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registration is disabled",
+        )
+
     existing = await db.execute(select(User).where(User.email == body.email))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(
@@ -208,6 +223,33 @@ async def logout(
     except (HTTPException, ValueError, TypeError):
         pass
     return None
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def change_password(
+    request: Request,
+    body: PasswordChange,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Cambia la contraseña y cierra TODAS las sesiones, también la que pide el
+    cambio: hay que volver a entrar con la nueva.
+
+    La contraseña actual errónea es un 403 y no un 401: el 401 le dice al
+    frontend que refresque el token y reintente.
+    """
+    if not await verify_password_async(
+        body.current_password, current_user.hashed_password
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Incorrect password",
+        )
+    new_hash = await hash_password_async(body.new_password)
+    await token_store.revocar_todas_las_sesiones(db, current_user)
+    current_user.hashed_password = new_hash
+    await db.commit()
 
 
 @router.get("/me", response_model=UserResponse)

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from services.cv_analyzer import _SYSTEM_PROMPT as CV_SYSTEM_PROMPT
+from services.groq_service import _groq_client
 
 # Texto genérico para las tareas de PROSA (CV, carta, borrador de watchlist):
 # su contrato es «una cadena no vacía», y eso es lo que se devuelve.
@@ -124,6 +125,10 @@ def llm_boundary_stub():
     """Activa el doble. Cede la lista de llamadas salientes registradas."""
     calls: list[dict] = []
     with ExitStack() as stack:
+        # El cliente de Groq se guarda por proceso: sin vaciarlo, un test vería
+        # el doble del anterior.
+        _groq_client.cache_clear()
+        stack.callback(_groq_client.cache_clear)
         stack.enter_context(patch("groq.Groq", lambda **kw: _GroqClient(calls, **kw)))
         stack.enter_context(
             patch(

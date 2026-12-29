@@ -13,3 +13,5 @@ providers/
 .venv/
 venv/
 requirements-dev.txt
+# Datos personales de scripts/setup_profile.py: la imagen no los lleva.
+scripts/cv.json

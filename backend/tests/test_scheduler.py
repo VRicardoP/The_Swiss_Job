@@ -8,7 +8,6 @@ from services.scheduler import scheduler, setup_schedules
 def _base_settings(mock) -> None:
     """Rellena el mock de settings con los valores que lee setup_schedules."""
     mock.SCHEDULER_ENABLED = True
-    mock.SCHEDULER_TEACHER_ALERT_INTERVAL_HOURS = 6
 
 
 class TestScheduler:
@@ -37,6 +36,35 @@ class TestScheduler:
             assert "purge_refresh_tokens" in job_ids
 
             scheduler.remove_all_jobs()
+
+    def test_las_citas_de_seis_horas_van_por_reloj(self):
+        """R-18: el arranque no puede mover la siguiente ejecución. Se pide la
+        próxima cita desde dos arranques distintos de la misma ventana."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        zurich = ZoneInfo("Europe/Zurich")
+        arranques = [
+            datetime(2026, 12, 29, 1, 0, tzinfo=zurich),
+            datetime(2026, 12, 29, 5, 0, tzinfo=zurich),
+        ]
+        with patch("services.scheduler.settings") as mock_settings:
+            _base_settings(mock_settings)
+            scheduler.remove_all_jobs()
+            setup_schedules()
+            citas = {
+                nombre: {
+                    scheduler.get_job(nombre).trigger.get_next_fire_time(None, inicio)
+                    for inicio in arranques
+                }
+                for nombre in ("watchlist_health", "teacher_alert")
+            }
+            scheduler.remove_all_jobs()
+
+        assert citas == {
+            "watchlist_health": {datetime(2026, 12, 29, 6, 15, tzinfo=zurich)},
+            "teacher_alert": {datetime(2026, 12, 29, 6, 35, tzinfo=zurich)},
+        }
 
     def test_cada_nombre_despachado_existe_en_el_registro(self):
         """El scheduler despacha por NOMBRE: una errata no falla al registrar,
