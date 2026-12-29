@@ -9,12 +9,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+# Las acciones van fijadas por SHA: una etiqueta la puede mover quien controle su
+# repositorio. Para subir una, `git ls-remote` de la etiqueta y cambiar los dos.
 jobs:
   source-ownership:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Impedir regresiones de centralización
@@ -26,8 +31,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       # Version FIJADA: con `pip install ruff` a secas, una release nueva del
@@ -71,7 +76,7 @@ jobs:
       - name: Tests de los scripts de CI y despliegue
         working-directory: ${{ github.workspace }}
         run: |
-          pip install pytest==8.4.2
+          pip install pytest==8.4.2 PyYAML==6.0.3
           python -m pytest scripts/ -q
 
   backend-test:
@@ -81,7 +86,8 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # La misma que producción (docker/postgres-core/Dockerfile), por digest.
+        image: pgvector/pgvector:0.8.2-pg16-bookworm@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc
         env:
           POSTGRES_USER: swissjob
           POSTGRES_PASSWORD: swissjob_dev_2024
@@ -108,8 +114,8 @@ jobs:
       CELERY_BROKER_URL: redis://localhost:6379/1
       CELERY_RESULT_BACKEND: redis://localhost:6379/2
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Enable pgvector extension
@@ -134,8 +140,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
           cache: npm
@@ -149,8 +155,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
           cache: npm
@@ -168,8 +174,8 @@ jobs:
     # Suite del core verificada en verde con estos cambios: 1.769 passed.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - run: pip install ruff==0.15.14
@@ -192,8 +198,8 @@ jobs:
       CORE_RESULT_BACKEND: redis://localhost:6379/2
       CORE_ENV: dev   # Settings sólo admite dev|prod; CI es un entorno de dev sin datos
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Postgres del nucleo (pgvector) y redis
@@ -233,7 +239,7 @@ jobs:
       REDIS_PASSWORD: ci-validation-only
       CORE_IMAGE_TAG: ci-validation-only
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: cp .env.example .env
       - name: Ficheros de entorno desde sus plantillas
         run: |
@@ -266,9 +272,10 @@ jobs:
           # A-74 (2026-12-10): ademas los scripts (exportan claves) y las
           # plantillas `.env*.example`, que se copian a mano a produccion. El
           # guard lee ya las lineas comentadas con el criterio por forma.
-          python3 scripts/check_no_secrets.py deploy/nas docs scripts backend/scripts \
-            .env.example .env.core.prod.example .env.core.admin.prod.example \
-            .env.core.redis.prod.example backend/.env.prod.example
+          # 2026-12-29: todo lo versionado en vez de una lista de directorios, que
+          # dejaba fuera los .md y los composes de la raiz, .github/ y los .py.
+          git ls-files -z '*.md' '*.yml' '*.yaml' '*.sh' '*.example' '*.py' \
+            '*.json' '*.js' '*.jsx' | xargs -0 python3 scripts/check_no_secrets.py
           # A-73 (2026-12-10): la topologia que de verdad corre en el NAS y los
           # composes `qnap` tambien se validan. Sus `env_file` son rutas
           # ABSOLUTAS del NAS que no existen en CI ("env file ... not found");
@@ -295,7 +302,7 @@ jobs:
       POSTGRES_PASSWORD: ci-validation-only
       REDIS_PASSWORD: ci-validation-only
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: cp .env.example .env
       - run: docker compose build
       # A-71 (2026-12-10): el compose base construye los Dockerfile de
@@ -309,3 +316,31 @@ jobs:
           docker build -f backend/Dockerfile.prod -t ci-backend-prod backend/
           docker run --rm --entrypoint id ci-backend-prod app
           docker build -f frontend/Dockerfile.prod -t ci-frontend-prod frontend/
+      # R-44: el 2026-11-26 una version de kombu incompatible con redis-py mato
+      # los tres workers en produccion con todo el CI en verde. Se arranca cada
+      # worker contra un Redis real: `celery report` NO sirve, sale con 0 con esa
+      # misma imagen rota porque no abre el transporte.
+      - name: Los workers construidos arrancan contra Redis
+        run: |
+          set -euo pipefail
+          docker network create ci-workers
+          docker run -d --name ci-redis --network ci-workers redis:7-alpine
+          smoke_worker() {  # imagen, app y opciones de `docker run`
+            local image=$1 app=$2 log=""; shift 2
+            docker run -d --name ci-worker --network ci-workers "$@" \
+              --entrypoint celery "$image" -A "$app" worker -l info --concurrency=1
+            for _ in $(seq 1 30); do
+              log="$(docker logs ci-worker 2>&1)"
+              [[ "$log" == *CRITICAL* || "$log" == *" ready."* ]] && break
+              sleep 2
+            done
+            docker rm -f ci-worker
+            [[ "$log" != *CRITICAL* && "$log" == *" ready."* ]] || { echo "$log"; exit 1; }
+          }
+          smoke_worker swissjob-core:dev jobhunt_core.celery_app \
+            -e CORE_BROKER_URL=redis://ci-redis:6379/1 \
+            -e CORE_RESULT_BACKEND=redis://ci-redis:6379/2
+          smoke_worker ci-backend-prod celery_app -e ALLOW_DEV_CREDENTIALS=true \
+            -e REDIS_URL=redis://ci-redis:6379/0 \
+            -e CELERY_BROKER_URL=redis://ci-redis:6379/1 \
+            -e CELERY_RESULT_BACKEND=redis://ci-redis:6379/2

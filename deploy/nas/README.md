@@ -28,8 +28,30 @@ Variables que exige cada fichero: `grep -oE '\$\{[A-Z_]+\}' deploy/nas/*.yml | s
   lleva un literal, o si aparece un literal largo con pinta de token. Corre en CI
   (`compose-config`). Control negativo ejecutado el 2026-09-28: una contraseña
   literal de 28 caracteres lo pone en rojo.
-- Tras cada despliegue que toque el compose del NAS, se vuelve a copiar aquí y se
-  sustituyen los valores: `scripts/deploy_nas.sh` lo recuerda al terminar.
+- `scripts/deploy_nas.sh` termina llamando a `scripts/sync_nas_compose.py`, que
+  regenera `core.configured.yml` o `swissjob.configured.yml` desde el compose que
+  se acaba de promover. **Escribe en el árbol local y no commitea**: revisa el
+  `git diff` y haz commit. Donde la copia dice `${VARIABLE}` se queda la variable;
+  si aparece un valor que la copia no conoce (una clave nueva que no sea un
+  booleano, un número o una etiqueta de imagen), no escribe nada y nombra la
+  clave: añádela aquí a mano, con `${VARIABLE}` si es sensible, y repite. Un fallo
+  de la sincronización no invalida el despliegue.
+- `containerstation-swissjob*.yml` y `rehearsal-r5.yml` no los toca ningún
+  despliegue: se siguen copiando a mano.
+
+## Qué difiere a propósito del compose vivo
+
+Variables sin ningún lector en el código, retiradas de estas copias el 2026-12-29
+(R-46). En el NAS siguen puestas hasta que el propietario autorice quitarlas; la
+sincronización las omite y avisa de que están:
+
+- BFF y worker: `CORE_FEEDBACK_ENABLED`, `POSTGRES_USER`, `POSTGRES_PASSWORD` y
+  `POSTGRES_DB` (la conexión sale de `DATABASE_URL`).
+- `postgres`: `CORE_API_BASE_URL`, `CORE_CONSUMER_KEY` y
+  `CORE_HTTP_TIMEOUT_SECONDS`.
+
+`swissjob-redis-core-r5`, el Redis del núcleo, sólo está definido en
+`rehearsal-r5.yml` (servicio `redis-core`).
 
 ## Qué NO es esto
 

@@ -9,6 +9,8 @@
 # definiciones muertas de backend, worker y frontend (se despliegan desde
 # swissjob.configured.yml). Sin ellas, un `up` sin servicio ya no puede devolverlos
 # a imágenes `:prod` viejas.
+# R-46 (2026-12-29): `postgres` lleva además en vivo tres variables CORE_* del BFF
+# que ese contenedor no lee; aquí se retiraron (ver README, «Qué difiere»).
 services:
   postgres:
     image: swissjob-postgres-core:pg16
@@ -42,10 +44,6 @@ services:
     networks:
     - swissjob-net
     init: true
-    environment:
-      CORE_API_BASE_URL: ${CORE_API_BASE_URL}
-      CORE_CONSUMER_KEY: ${CORE_CONSUMER_KEY}
-      CORE_HTTP_TIMEOUT_SECONDS: null
   redis:
     image: redis:7-alpine
     container_name: swissjob-redis

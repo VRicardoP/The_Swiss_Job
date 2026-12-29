@@ -13,10 +13,25 @@ test -d "$OPS"
 test "$(id -u)" = 1000
 test "$(stat -c %a "$R")" = 700
 test "$(stat -c %a "$OPS")" = 700
-# A stale lock fails visibly. Inspect the recorded PID before manual recovery.
-mkdir "$OPS/backup-running" || { echo 'BACKUP_BLOCKED: lock exists'; exit 2; }
-printf '%s\n' "$$" > "$OPS/backup-running/pid"
-trap 'rm -f "$OPS/backup-running/pid"; rmdir "$OPS/backup-running"' EXIT
+# The lock outlives a power cut or SIGKILL, so it only counts while the recorded
+# PID is still a run of this script (a reboot can hand that PID to another process).
+LOCK="$OPS/backup-running"
+lock_owner_alive() {
+  local pid
+  pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+  # No PID yet: the owner may be between mkdir and the write below.
+  [[ -n "$pid" ]] || { sleep 5; pid=$(cat "$LOCK/pid" 2>/dev/null || true); }
+  [[ "$pid" =~ ^[0-9]+$ ]] && grep -qaF "$(basename "$0")" "/proc/$pid/cmdline" 2>/dev/null
+}
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if lock_owner_alive; then echo 'BACKUP_BLOCKED: another run is alive'; exit 2; fi
+  echo 'BACKUP_STALE_LOCK: owner is gone, lock discarded'
+  rm -f "$LOCK/pid"
+  rmdir "$LOCK"
+  mkdir "$LOCK"
+fi
+printf '%s\n' "$$" > "$LOCK/pid"
+trap 'rm -f "$LOCK/pid"; rmdir "$LOCK"' EXIT
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 batch="$OPS/daily-$stamp"
 mkdir "$batch"

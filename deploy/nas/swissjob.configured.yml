@@ -7,15 +7,19 @@
 # leyendo el núcleo, purga de refresh, dos verticales retirados y la migración
 # a7c3d9e2f5b1). La etiqueta del frontend se corrige de paso: el versionado
 # decía 254e826 y lo que corre desde hace semanas es acf48b2.
+# DT-148 (2026-10-21): el compose vivo perdió dos variables residuales del runtime
+# legacy (navegadores del scraping y cosecha diaria). Sus nombres no se escriben aquí
+# a propósito: `check_source_ownership.py` busca el literal, comentarios incluidos.
+# R-46 (2026-12-29): lo regenera `scripts/sync_nas_compose.py` al final de cada
+# despliegue; los comentarios, sólo en esta cabecera.
 services:
   backend:
-    image: swissjob-backend:point5-b0fdcb1
+    image: swissjob-backend:point5-7f57b7b
     mem_limit: 1536m
     container_name: swissjob-backend
     environment:
       REDIS_URL: ${REDIS_URL}
       RATE_LIMIT_TRUST_PROXY: "true"
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SMTP_USER: ${SMTP_USER}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CORE_API_BASE_URL: ${CORE_API_BASE_URL}
@@ -23,24 +27,10 @@ services:
       CORE_HTTP_TIMEOUT_SECONDS: '120'
       CORE_INBOX_TOKEN: ${CORE_INBOX_TOKEN}
       CORE_ERASURE_REPLICA_ID: swissjob-live
-      # DT-148 (2026-10-21): el compose VIVO llevaba aquí dos variables de entorno
-      # residuales —la ruta de navegadores del scraping retirado y el interruptor
-      # de la cosecha diaria legacy— que esta copia no recogía. Se RETIRARON del
-      # NAS (autorizado por el propietario) y backend y worker se recrearon sin
-      # ellas: comprobado con `env` dentro de los dos contenedores. Ninguna tenía
-      # lector en el repo, el directorio de navegadores no existe en la imagen y
-      # la librería tampoco está instalada.
-      #
-      # Sus nombres NO se escriben aquí a propósito: `check_source_ownership.py`
-      # los trata como marcadores del runtime retirado y busca el literal en TODO
-      # el fichero, comentarios incluidos. Nombrarlos para explicar que se fueron
-      # pondría el guard en rojo — y el guard tiene razón: este fichero es de
-      # runtime de producción y ahí esos nombres no deben volver a aparecer.
       SECRET_KEY: ${SECRET_KEY}
       SMTP_HOST: smtp.gmail.com
       SCHEDULER_ENABLED: 'True'
       BACKEND_CORS_ORIGINS: '["http://capsule.tailebc81d.ts.net:4000"]'
-      POSTGRES_DB: swissjobhunter
       DATABASE_URL: ${DATABASE_URL}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       SMTP_FROM: ${SMTP_FROM}
@@ -48,7 +38,6 @@ services:
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
       TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
       SMTP_PASSWORD: ${SMTP_PASSWORD}
-      POSTGRES_USER: swissjob
       CORE_CONSUMER_KEY: ${CORE_CONSUMER_KEY}
       PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       LANG: C.UTF-8
@@ -59,7 +48,6 @@ services:
       PYTHONDONTWRITEBYTECODE: '1'
       SCHOOL_WRITES_FROZEN: 'false'
       CORE_PROFILE_SYNC_ENABLED: 'true'
-      CORE_FEEDBACK_ENABLED: 'true'
       CORE_MATCH_FACETS_ENABLED: 'true'
       FEEDBACK_WRITES_FROZEN: 'false'
       FEED_WARMUP_INTERVAL_SECONDS: '600'
@@ -107,7 +95,7 @@ services:
         soft: 65535
         hard: 65535
   worker:
-    image: swissjob-backend:point5-b0fdcb1
+    image: swissjob-backend:point5-7f57b7b
     mem_limit: 1g
     container_name: swissjob-worker
     environment:
@@ -116,22 +104,7 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
       SMTP_USER: ${SMTP_USER}
-      POSTGRES_USER: swissjob
       SMTP_HOST: smtp.gmail.com
-      # DT-148 (2026-10-21): el compose VIVO llevaba aquí dos variables de entorno
-      # residuales —la ruta de navegadores del scraping retirado y el interruptor
-      # de la cosecha diaria legacy— que esta copia no recogía. Se RETIRARON del
-      # NAS (autorizado por el propietario) y backend y worker se recrearon sin
-      # ellas: comprobado con `env` dentro de los dos contenedores. Ninguna tenía
-      # lector en el repo, el directorio de navegadores no existe en la imagen y
-      # la librería tampoco está instalada.
-      #
-      # Sus nombres NO se escriben aquí a propósito: `check_source_ownership.py`
-      # los trata como marcadores del runtime retirado y busca el literal en TODO
-      # el fichero, comentarios incluidos. Nombrarlos para explicar que se fueron
-      # pondría el guard en rojo — y el guard tiene razón: este fichero es de
-      # runtime de producción y ahí esos nombres no deben volver a aparecer.
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SMTP_PORT: '587'
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
@@ -140,7 +113,6 @@ services:
       SECRET_KEY: ${SECRET_KEY}
       SMTP_FROM: ${SMTP_FROM}
       TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
-      POSTGRES_DB: swissjobhunter
       SMTP_PASSWORD: ${SMTP_PASSWORD}
       SCHEDULER_ENABLED: 'True'
       PATH: /usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -183,7 +155,7 @@ services:
         soft: 65535
         hard: 65535
   frontend:
-    image: swissjob-frontend:point5-d4a48ee
+    image: swissjob-frontend:point5-0dfab1f
     mem_limit: 128m
     container_name: swissjob-frontend
     environment:
@@ -215,7 +187,6 @@ services:
       nofile:
         soft: 65535
         hard: 65535
-
 networks:
   swissjob_swissjob-net:
     external: true
