@@ -178,36 +178,15 @@ no tendría ningún par sobre el que actuar.
 
 ## 3. Matching, LLM y embeddings
 
-> **AVISO (2026-10-20, DT-148 F1): la mayor parte de este bloque describe el
-> matcher del BFF (`services/job_matcher.py`), RETIRADO el 2026-10-13 con el
-> resto del runtime local.** El matching vive hoy en `jobhunt_core/matching.py`
-> con otro diseño —recuperación híbrida RRF, cross-encoder por políticas,
-> evaluación revalidada bajo lock y publicación por generación de corpus—, así
-> que lo de abajo vale como HISTORIA y **no describe lo que corre**: no hay tres
-> etapas, ni los seis pesos, ni re-ranking LLM. Comprobado el mismo día:
-> `MATCH_SCORE_THRESHOLD` no tenía ningún lector, y DT-148 B3 lo retiró de
-> `config.py` y de `gen_env_example.py` (2026-10-21); a lo sumo sobrevive como
-> línea huérfana de algún `.env` local, sin efecto. Las cotas
-> VIGENTES del matching del núcleo están en DT-144/DT-145 del ledger y en
-> `docs/unificacion/CONTRATOS_FASE_A.md`. Reescribir este bloque con las del
-> núcleo es trabajo de DT-148 F2.
+El matcher del BFF (tres etapas, seis pesos, re-ranking LLM, umbral) se retiró el
+2026-10-13 y sus cotas se fueron con él (historia: `git log -p` de este fichero,
+antes del 2026-12-29). El matching vive en `jobhunt_core/matching.py`; sus cotas
+están en §O («sólo `cosine-baseline:v1` activa»), en DT-144/DT-145 del ledger y en
+`docs/unificacion/CONTRATOS_FASE_A.md`.
 
 | Cota | Motivo |
 |---|---|
-| **Sin `LIMIT` en la etapa 1** `[V]` | «todas las ofertas activas, sin tope» es deliberado: es lo que permite que el **umbral** decida en la etapa 2, en vez de un top-K fijo |
-| Modo avalancha: `>MATCH_LLM_RERANK_MAX ⇒ top 50` `[I]` | Coste de IA acotado. **Pero no es recuperable**: el `head` se elige por el `score_final` de la etapa 2, calculado con `llm_score=0.0`, así que una oferta bajo el puesto 50 tiende a quedarse ahí |
-| Un lote degradado JAMÁS se cachea `[I]` | Verificado con Redis real: tras forzar degradación, 0 claves. Evita que un fallo del LLM se sirva 7 días |
-| ~~Tamaño de lote de rerank = 10~~ `[I]` — **SIN OBJETO desde el corte (anotado 2026-10-20)** | El motivo sigue siendo cierto (3.728 tokens × `GROQ_CONCURRENCY=2` = 93 % del límite de 8k/min del tramo gratuito), pero **el re-ranking LLM ya no corre**: murió con `job_matcher` el 2026-10-13 y sus 442 líneas en `groq_service` eran código muerto. **RETIRADA de hecho el 2026-10-21** (DT-148 B1, sobre `f1439fc`): el módulo quedó en 80 LOC con `__init__`, `is_available` y `get_chat_response`, y con la rama se fueron `GROQ_RERANK_BATCH_SIZE`, `GROQ_RERANK_TEMPERATURE`, `GROQ_RERANK_MAX_TOKENS` y `GROQ_CACHE_TTL_DAYS`. La fila se queda porque es historia: si alguna vez vuelve el re-ranking LLM, la cota vuelve con él |
 | Alerta de profesor **sobre-inclusiva a propósito** `[I]` — VIGENTE, con fuente nueva (2026-10-20) | «esta alerta es opt-in y su razón de ser es NO perder la vacante». Lo que cambió es de DÓNDE lee: ya no consulta `jobs.category='H'` de la tabla legacy —congelada desde el corte, que la dejó devolviendo cero candidatas EN VERDE durante semanas— sino `GET /v1/vacancies?category=H&since=…` del núcleo (DT-148 A1). El filtro fino de NIVEL primaria sigue siendo local y sigue siendo sobre-inclusivo a propósito |
-
-**Pesos reales del matcher `[V]`** — *(HISTÓRICO: el matcher del BFF se retiró)* — eran **SEIS** factores, no cinco:
-
-```
-embedding 0.35 · salary 0.15 · location 0.10 · recency 0.15 · llm 0.15 · language 0.10
-```
-
-~~**Umbral efectivo**~~ — **SIN OBJETO** (2026-10-21): el setting se retiró con el
-matcher del BFF; el núcleo no usa un umbral de este tipo.
 
 ---
 
@@ -554,8 +533,8 @@ Tomadas por el propietario sobre `docs/PLAN_ACCION_EFICIENCIA_2026-11-26.md`, fa
 | **Sólo se fusiona `rule:merge-exact-v1`** (mismo `text_hash` y ubicación, sin salario ni `remote` contradictorios); lo demás sigue `pending` | El coseno mide plantilla (§2.1) y ningún acta midió la precisión de fusionar por similitud. Un par `rejected` no se fusiona ni por transitividad |
 | **Gana la vacante con encarnación nativa activa**, no la más antigua (se aparta de ADR-04) | La más antigua sería la copia `legacy:*`, que el archivado retira a los 120 días |
 | **No hay «deshacer fusión»** | Los datos para hacerlo están en `merge_transfers` |
-| **Cierre por ausencia sólo en barridos `exhaustive`** (arbeitnow, ostjob, zentraljob, stelle_admin, swissdevjobs), tras 3 barridos | `complete` no vale: también lo es un barrido con `max_pages` o ventana de fechas. Las incrementales siguen en 120 días. **financejobs queda fuera (decisión del 09-12-2026):** su scope lleva `max_pages: 10` (100 ofertas) y nunca llega a la página vacía, así que no es exhaustivo; subir el tope exigiría tocar producción y no se hace |
-| **Un portal exhaustivo que trunque en silencio** cerraría lo ausente tras 3 barridos | No hay tope de proporción: el primer cierre legítimo ya era el 83 % de arbeitnow |
+| **Cierre por ausencia sólo en barridos `exhaustive`** (arbeitnow, ostjob, zentraljob, stelle_admin, swissdevjobs, tes), tras 3 barridos | `complete` no vale: también lo es un barrido con `max_pages` o ventana de fechas. Las incrementales siguen en 120 días. **financejobs queda fuera (decisión del 09-12-2026):** su scope lleva `max_pages: 10` (100 ofertas) y, desde R-54, emite `exhaustive=False` fijo: no cierra por ausencia aunque el scope pierda ese tope |
+| **Un portal exhaustivo que trunque en silencio** cerraría lo ausente tras 3 barridos | No hay tope de proporción: el primer cierre legítimo ya era el 83 % de arbeitnow. No es el caso de `stelle_admin`: ese portal anuncia un total y el barrido sólo es exhaustivo si recibió al menos ese número (R-05) |
 | **`legacy:*` no se cierra por ausencia** | Sigue vigente la cota de §N |
 | **Portfolio sólo resume lo que muestra** | La cuota de Groq da para unos 230 resúmenes al día |
 | **`PermanentDeliveryError`**: un 4xx distinto de 408 y 429 muere en el primer intento | Reintentar ocho veces un rechazo permanente no lo arregla |
@@ -570,7 +549,7 @@ Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
 |---|---|
 | **El borrado GDPR en las copias de seguridad se cumple por caducidad, no por certificación**: un sujeto borrado desaparece de todas las copias como mucho a los 7 días | La copia diaria (`nas_backup_daily.sh`, cron 02:20) retiene 7 días y lo verifica cada noche (`BACKUP_OK`); certificar el borrado copia a copia exigiría reescribir archivos cerrados. `backup_erasure=not_confirmed` sigue visible en el recibo durante esa ventana, como pide `BORRADO_COORDINADO_E13.md` |
 | **El teléfono se publica** en `/cv/json-resume`, `/cv/html` y `/cv/pdf` de Portfolio | Decisión del propietario: es un dato de contacto profesional que quiere visible |
-| **`financejobs` no cierra por ausencia** | Su scope lleva `max_pages: 10` y nunca llega a la página vacía; ver la fila de §O |
+| **`financejobs` no cierra por ausencia** | Su scope lleva `max_pages: 10` y emite `exhaustive=False` fijo (R-54); ver la fila de §O |
 
 ## §Q. Decisiones del 2026-12-10
 
@@ -583,3 +562,29 @@ Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
 | Decisión o cota | Por qué |
 |---|---|
 | **La identidad de arbeitnow, `swiss_schools_hautlac` y `swiss_schools_iscs` depende del título** (#40, VD.15) y NO se arregla | Ninguna ofrece otro identificador. La API de arbeitnow sólo da `slug` y `url`, y los dos llevan el título dentro (`digital-communitymanagerin-lietzow-425939`). Haut-Lac e ISCS no tienen enlace por vacante: el título es lo único que las distingue, y su ancla sintética (`#<título>`) existe porque compartir la URL dejó una sola vacante viva por colegio (VD.1). Editar un título en el portal crea una oferta nueva; la vieja desaparece del portal y la cierra la fusión exacta (mismo texto y ubicación) o, en arbeitnow, el cierre por ausencia (`exhaustive`). Coste: un duplicado transitorio por edición, no una pérdida. Inventar un identificador (p. ej. el hash del texto) lo rompería con cada retoque de la descripción. |
+
+## §S. Decisiones del 2026-12-29 (DT-151)
+
+| Decisión o cota | Por qué |
+|---|---|
+| **Una ganadora sin anuncio se releva, no se archiva** (R-02) | Si su portal la retira y una perdedora sigue publicada, ésta pasa a ganadora con su enlace y el estado del usuario. No es «deshacer fusión»: el grupo sigue unido. Conservar la ganadora sin más la servía con el enlace muerto. Hasta el barrido de las 05:35 puede verse así; si una cosecha bloquea parte del grupo, se deja para la noche siguiente |
+| **La lista de filtros de admisión es global y no tiene rol propio** | Escribirla exige `profiles:write` y, en el BFF, vínculo de operador. Un cambio no puede retirar más del 10 % de las activas (las cinco reglas de diciembre sumaban el 3,5 %); varios cambios seguidos sí pueden sumar más. Rol y scope propios esperan al fin de la pausa de rotaciones |
+| **Los filtros se declaran como lista entera** (R-25) | El cliente la relee justo antes del `PUT`; queda la carrera entre las dos si dos usuarios editan a la vez. La cerraría un `If-Match` |
+| **Una oferta cuya URL ya es de otro slot de su fuente se salta en cada cosecha** (R-08) | Lo impone la UNIQUE por fuente. 320 avisos entre el 16 y el 29-12, de 5 a 13 por ventana. Se cuenta en `source_scope_state.cursor->'_url_conflicts'` y alerta por encima del 50 % del lote. Liberar el slot sin encarnación activa exige diseño propio |
+| **Una noche sin dedup deja un hueco** (R-13): la ventana es de 26 h | No se ha saltado ninguna noche en los logs vigentes. Subirla a 50 h dobla el coste nocturno (~941 s/día de PostgreSQL): se probó y se revirtió |
+| **`embedding.run_pending` y `matching.run_profile` se conservan** sin llamador en producción | Nueve ficheros de tests entran por ellas; quitarlas son 17 líneas a cambio de reescribirlos |
+| **El guard de destinos internos de la cosecha no cubre DNS rebinding** | Comprueba antes de conectar y httpx vuelve a resolver. Cerrarlo exige un transporte propio |
+| **`check_no_secrets.py` no ve una contraseña corta escrita a mano en `test_*.py`**, ni el defecto dentro de `${VAR:-valor}` | En tests sólo cuenta lo que parece generado; lo demás eran falsos positivos |
+| **`sync_nas_compose.py` aborta ante un cambio legítimo de texto libre** en el compose vivo | Se escribe a mano en la copia. Es preferible a dejar pasar un valor sin reconocer |
+| **El Portfolio nombra en su CSP pública el host de administración** | Inevitable mientras `/dashboard` viva en el mismo bundle; no da acceso. Se cerraría con un build aparte |
+| **Las altas de usuario son de operador** (`REGISTRATION_ENABLED=False` por defecto) | Una cuenta autoservida podía agotar la cuota de Groq que comparten cuatro aplicaciones. Para un alta se enciende el ajuste y se apaga después; en local va en el `.env` |
+| **La gracia del refresh recorre como máximo 10 eslabones** (R-17) | Más allá se trata como reutilización y cae la familia |
+| **Una invalidación durante la lectura del feed repite la página una sola vez** (R-21) | Las páginas ya recorridas en esa respuesta pueden ser anteriores al cambio; lo repetido no se cachea |
+| **Groq va sin reintentos del SDK en el BFF** (R-22) | Un 429 falla al momento y entra el respaldo, en vez de retener un hilo del pool que comparte con bcrypt |
+| **Un conflicto de identidad en un recibo de borrado no se acusa** (R-23) | Los demás recibos sí se aplican; ése deja error en cada pasada y mantiene cerrada la barrera de restauración hasta que alguien lo resuelva |
+| **Delimitar la oferta en el prompt reduce la inyección, no la elimina** | El usuario lee el resultado, que no dispara herramientas ni escrituras |
+| **Portfolio: 40 mensajes de chat y 40 resúmenes de oferta al día** (R-33) | La clave de Groq da 100 peticiones/día por modelo y la comparten cuatro aplicaciones |
+| **Portfolio: el panel de fuentes puede servir una copia de hasta 7 días** mientras se recalcula (R-32) | Va fechada. Recorrer las 20 fuentes en línea bloqueaba la primera visita del día |
+| **Portfolio: la tabla colegio → fuentes del núcleo se mantiene a mano** (R-31) | Son doce colegios. Un slug renombrado en el núcleo da 409 en ese colegio y no corta los demás |
+| **Portfolio: una entrega que nunca se intentó no se purga** (R-36) | Es trabajo pendiente, no un resto; sólo se borran las que ya no pueden entregarse |
+| **Portfolio: FastAPI se queda por debajo de 0.118** (R-35) | Desde esa versión las dependencias con `yield` se cierran al terminar la respuesta, y el SSE retendría una conexión de base por panel abierto |
