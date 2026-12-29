@@ -414,28 +414,41 @@ esencial, más lo que añade esta revisión:
 
 ### 3 · Núcleo — matching, datos y migraciones
 
-#### R-58 · La cosecha se presenta como Chrome 131 en 21 fuentes, y eso ya nos bloquea dos — MEDIA [P]
+#### R-58 · La cosecha se presenta como Chrome 131 en 21 fuentes — MEDIA [P]
 
 - **Qué:** `browser_headers.py` envía el `User-Agent` y las cabeceras `Sec-*` de
-  Chrome 131. Su docstring dice que no es evasión y que dos portales rechazan a
-  un cliente sencillo; el de `native_jobgether.py` dice que no se imita a un
-  navegador. Las tres afirmaciones son falsas hoy.
-- **Medido el 2026-12-29 desde el NAS, una petición por caso:** ZIS e ISB dan 403
-  a la cosecha y 200 a `SwissJobHunter/1.0`. La causa probable es la imitación
-  incompleta: ZIS también dio 200 con sólo el `User-Agent` de Chrome. Las otras
-  18 fuentes que usan el disfraz aceptan la primera petición de su productor con
-  `SwissJobHunter/1.0`: 15 responden 200, y tres (jobscout24, NAE y VIS)
-  redirigen, sin comprobar el destino. `robots.txt` no veta la URL de ninguna;
-  gastrojob y schoolspring no lo publican y el de ISP respondió 429. Irishjobs
-  no usa el disfraz: envía el nombre por defecto de httpx.
-- **Cómo abordarlo:** cambia las cabeceras en `browser_headers.py`, único punto
-  común, y corrige los dos docstrings. Conserva `Accept` y `Accept-Language`
-  (varios portales eligen idioma con ella). Busca antes las fuentes que ponen el
-  disfraz por otra vía (sgis, schoolspring). Tras desplegar, mira la primera
-  ronda de cada cadencia: una sola petición no prueba un barrido entero.
+  Chrome 131. Su docstring dice que no es evasión y cita dos ficheros que ya no
+  existen; el de `native_jobgether.py` dice que no se imita a un navegador.
+- **Cambiar de nombre NO evita el 403 de ZIS e ISB.** Medido el 2026-12-29 desde
+  el NAS, 6 peticiones por caso, alternadas y separadas 4 s:
+
+  | Portal | Como Chrome 131: respuestas 200 | Como `SwissJobHunter/1.0`: respuestas 200 |
+  |---|---|---|
+  | ZIS | 6 de 6 | 3 de 6 |
+  | ISB | 4 de 6 | 3 de 6 |
+
+  Los 403 son desafíos de Cloudflare que salen a ratos con las dos identidades.
+  La muestra no basta para decir cuál va mejor. Una primera versión de este
+  punto culpaba al disfraz a partir de una petición por caso: era falso.
+- **Qué se pierde si se apagan:** poco. ZIS está cubierta por
+  `swiss_schools_zis_schoolspring` y `swiss_schools_sgis`, e ISB por
+  `swiss_schools_sgis`; las dos completaron su barrido el 2026-12-28. Por eso se
+  aparcaron ZIS e ISB el 2026-12-16. Se reactivaron el 2026-12-29 y se apagan
+  solas tras tres bloqueos seguidos.
+- **Las demás fuentes aceptan el nombre honesto:** con `SwissJobHunter/1.0`, 15
+  de las otras 18 dieron 200 en una petición y tres redirigen; de esas, NAE y VIS
+  completaron un barrido y la portada de jobscout24 dio 200. `robots.txt` no veta
+  la URL de ninguna; gastrojob y schoolspring no lo publican y el de ISP
+  respondió 429. Irishjobs envía el nombre por defecto de httpx.
+- **Decisión del propietario:** presentarse con el nombre propio es una cuestión
+  de transparencia, no de bloqueos, y puede traer bloqueos nuevos.
+- **Cómo abordarlo si se aprueba:** cambia las cabeceras en `browser_headers.py`,
+  único punto común (sgis y schoolspring lo reciben a través de
+  `native_swiss_schools`). Conserva `Accept` y `Accept-Language`. Corrige los dos
+  docstrings. Tras desplegar, vigila los bloqueos de todas las fuentes 48 h.
+- **No hagas:** añadir más señas de navegador ni reintentar para pasar el desafío.
 - **Jobgether queda fuera:** ver COTAS. Exige pedir permiso al portal.
-- **Hecho cuando:** ZIS e ISB completan una cosecha y ninguna otra fuente suma
-  bloqueos en 48 h.
+- **Hecho cuando:** hay decisión, y los docstrings dicen lo que hace el código.
 
 #### ~~R-15~~ · Unas 1.800 líneas sólo sirven a políticas de matching inactivas
 
