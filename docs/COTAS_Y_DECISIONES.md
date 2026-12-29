@@ -588,3 +588,6 @@ Tomadas por el propietario al cerrar el apartado C de la lista de pendientes.
 | **Portfolio: la tabla colegio → fuentes del núcleo se mantiene a mano** (R-31) | Son doce colegios. Un slug renombrado en el núcleo da 409 en ese colegio y no corta los demás |
 | **Portfolio: una entrega que nunca se intentó no se purga** (R-36) | Es trabajo pendiente, no un resto; sólo se borran las que ya no pueden entregarse |
 | **Portfolio: FastAPI se queda por debajo de 0.118** (R-35) | Desde esa versión las dependencias con `yield` se cierran al terminar la respuesta, y el SSE retendría una conexión de base por panel abierto |
+| **Portfolio: una oferta recuperada tarda hasta una hora en volver al panel de bolsas** (R-38) | El panel se sirve de una copia que se rehace cada hora. En AI Match vuelve en segundo plano y en la búsqueda, al momento |
+| **Portfolio: si el núcleo aplica un descarte y la respuesta se pierde, la copia guardada sigue mostrando la oferta** hasta el siguiente refresco (R-38) | Repetir el descarte es seguro y lo corrige antes |
+| **Portfolio: la búsqueda en vivo de JSearch no admite descarte** (R-38) | Son resultados del proveedor, sin vacante en el núcleo |

@@ -529,11 +529,7 @@ Estos principios tienen prioridad sobre velocidad, brevedad o DRY.
 # Arrancar entorno completo
 docker compose up -d
 
-# Tests backend. OJO A LA CIFRA: esta línea decía «750 passed, ~10-12 min
-# (medido el 2026-10-20)» y las dos cifras estaban mal. Medido el 2026-11-04:
-# son **669** (lo mismo que ya decía `DT148_RELEVO.md`, que era el dato bueno) y
-# tardan **2 min 40 s** ejecutándolas NATIVAS en el host. Los 10-12 min eran el
-# coste de hacerlo dentro del contenedor.
+# Tests backend: 731 passed, ~2 min en el CI (2026-12-29).
 # OJO: NO lances dos pytest a la vez CONTRA LA MISMA BASE — el teardown hace
 # TRUNCATE ... CASCADE de swissjobhunter_test y las dos corridas se vacían las
 # tablas entre sí (deadlocks + falsos rojos). La suite del core usa otra base
@@ -582,7 +578,7 @@ docker compose up -d
 # las corridas en contenedor.)
 cd backend && ../.venv/bin/python -m pytest tests/ -q -p no:cacheprovider  # con el entorno de arriba
 
-# Tests core (1.785 passed · 1 skipped, ~8 min — medido el 2026-10-20)
+# Tests core (2.164 passed, 5-6 min en el CI — 2026-12-29)
 # OJO 1 — el perfil: desde la auditoría P1-3 el compose BASE no monta ./jobhunt_core
 # (imagen operativa inmutable). Los tests van con el override de desarrollo, que
 # es el que monta el árbol de trabajo; sin él se probaría el código de la IMAGEN.

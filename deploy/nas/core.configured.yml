@@ -14,12 +14,12 @@ services:
     restart: unless-stopped
     container_name: swissjob-core-api-r5
     command:
-    - uvicorn
-    - jobhunt_core.api.main:app
-    - --host
-    - 0.0.0.0
-    - --port
-    - '8000'
+      - uvicorn
+      - jobhunt_core.api.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - '8000'
     environment:
       CORE_BROKER_URL: ${CORE_BROKER_URL}
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
@@ -36,7 +36,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-80c7bab
+    image: swissjob-core:point5-28fa9a1
     logging:
       driver: json-file
       options:
@@ -46,12 +46,12 @@ services:
     networks:
       swissjob-r5_core-net:
         aliases:
-        - swissjob-core-api-r5
-        - core-api
+          - swissjob-core-api-r5
+          - core-api
       swissjob_swissjob-net:
         aliases:
-        - swissjob-core-api-r5
-        - core-api
+          - swissjob-core-api-r5
+          - core-api
     shm_size: '67108864'
     ulimits:
       nofile:
@@ -61,11 +61,11 @@ services:
     working_dir: /app
     healthcheck:
       test:
-      - CMD
-      - python
-      - -S
-      - -c
-      - 'import socket,sys;s=socket.create_connection(("127.0.0.1",8000),5);s.settimeout(5);s.sendall(b"GET /v1/ready HTTP/1.0\r\nHost: 127.0.0.1:8000\r\n\r\n");sys.exit(0 if s.recv(64).split(b" ")[1:2]==[b"200"] else 1)'
+        - CMD
+        - python
+        - -S
+        - -c
+        - 'import socket,sys;s=socket.create_connection(("127.0.0.1",8000),5);s.settimeout(5);s.sendall(b"GET /v1/ready HTTP/1.0\r\nHost: 127.0.0.1:8000\r\n\r\n");sys.exit(0 if s.recv(64).split(b" ")[1:2]==[b"200"] else 1)'
       timeout: 10s
       interval: 30s
       retries: 3
@@ -74,15 +74,15 @@ services:
     restart: unless-stopped
     container_name: swissjob-core-harvest-worker-r5
     command:
-    - celery
-    - -A
-    - jobhunt_core.celery_app
-    - worker
-    - -l
-    - info
-    - -Q
-    - core.harvest
-    - --concurrency=1
+      - celery
+      - -A
+      - jobhunt_core.celery_app
+      - worker
+      - -l
+      - info
+      - -Q
+      - core.harvest
+      - --concurrency=1
     environment:
       CORE_ADZUNA_APP_ID: ${CORE_ADZUNA_APP_ID}
       CORE_ADZUNA_APP_KEY: ${CORE_ADZUNA_APP_KEY}
@@ -102,7 +102,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-80c7bab
+    image: swissjob-core:point5-28fa9a1
     logging:
       driver: json-file
       options:
@@ -112,12 +112,12 @@ services:
     networks:
       swissjob-r5_core-net:
         aliases:
-        - swissjob-core-harvest-worker-r5
-        - core-harvest-worker
+          - swissjob-core-harvest-worker-r5
+          - core-harvest-worker
       swissjob_swissjob-net:
         aliases:
-        - swissjob-core-harvest-worker-r5
-        - core-harvest-worker
+          - swissjob-core-harvest-worker-r5
+          - core-harvest-worker
     shm_size: '67108864'
     ulimits:
       nofile:
@@ -129,18 +129,18 @@ services:
     restart: unless-stopped
     container_name: swissjob-core-ops-worker-r5
     command:
-    - celery
-    - -A
-    - jobhunt_core.celery_app
-    - worker
-    - -l
-    - info
-    - -Q
-    - core.default,core.notifications
-    - --concurrency=1
-    - -B
-    - -s
-    - /tmp/celerybeat-schedule
+      - celery
+      - -A
+      - jobhunt_core.celery_app
+      - worker
+      - -l
+      - info
+      - -Q
+      - core.default,core.notifications
+      - --concurrency=1
+      - -B
+      - -s
+      - /tmp/celerybeat-schedule
     environment:
       CORE_BROKER_URL: ${CORE_BROKER_URL}
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
@@ -157,7 +157,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-80c7bab
+    image: swissjob-core:point5-28fa9a1
     logging:
       driver: json-file
       options:
@@ -167,12 +167,12 @@ services:
     networks:
       swissjob-r5_core-net:
         aliases:
-        - swissjob-core-ops-worker-r5
-        - core-ops-worker
+          - swissjob-core-ops-worker-r5
+          - core-ops-worker
       swissjob_swissjob-net:
         aliases:
-        - swissjob-core-ops-worker-r5
-        - core-ops-worker
+          - swissjob-core-ops-worker-r5
+          - core-ops-worker
     shm_size: '67108864'
     ulimits:
       nofile:
@@ -209,7 +209,7 @@ services:
       PYTHON_SHA256: 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a
       PYTHON_VERSION: 3.12.14
       PYTHONDONTWRITEBYTECODE: '1'
-    image: swissjob-core:point5-80c7bab
+    image: swissjob-core:point5-28fa9a1
     logging:
       driver: json-file
       options:
