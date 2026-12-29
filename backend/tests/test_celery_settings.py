@@ -20,3 +20,14 @@ def test_conserva_su_variable_y_su_defecto(monkeypatch):
 def test_rechaza_un_negativo():
     with pytest.raises(ValidationError):
         Settings(CELERY_MAX_TASKS_PER_CHILD=-1)
+
+
+def test_ninguna_tarea_guarda_su_resultado():
+    """R-24: nadie los lee. Se mira cada tarea y no sólo el ajuste global, que un
+    `ignore_result` propio podría contradecir."""
+    from celery_app import celery_app
+
+    celery_app.loader.import_default_modules()
+    propias = {n: t for n, t in celery_app.tasks.items() if n.startswith("tasks.")}
+    assert len(propias) >= 5
+    assert [n for n, t in propias.items() if not t.ignore_result] == []
