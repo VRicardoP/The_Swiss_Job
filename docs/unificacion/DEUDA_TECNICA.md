@@ -18,7 +18,7 @@ repositorio es público. Aquí sólo figura su índice (§9).
 **Estado al 2026-12-29:** ejecutada. Los puntos con el título tachado están
 cerrados y en producción (núcleo, BFF y frontend `point5-28fa9a1`). Abiertos:
 R-15, R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
-R-50, R-51, R-55, R-57 y los `S-nn` que el índice no da por cerrados. Casi todo
+R-51, R-55, R-57 y los `S-nn` que el índice no da por cerrados. Casi todo
 espera una decisión del propietario.
 
 ### Cómo se hizo y qué fiabilidad tiene
@@ -152,7 +152,7 @@ esencial, más lo que añade esta revisión:
 
 #### ~~R-02~~ · Una oferta fusionada desaparece cuando muere la ganadora, aunque la perdedora siga publicada — ALTA
 
-> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. Medido antes: unas 757 ofertas publicadas de verdad ocultas tras una ganadora muerta (ostjob 603, zentraljob 71, arbeitnow 60, stelle_admin 22, tes 1). `relieve_dead_winners` releva a la ganadora en adelante. **Queda [P]:** recuperar las ya ocultas exige un `UPDATE` manual.
+> **CERRADO 2026-12-29** — PR #122, núcleo `point5-28fa9a1`. Medido antes: unas 757 ofertas publicadas de verdad ocultas tras una ganadora muerta (ostjob 603, zentraljob 71, arbeitnow 60, stelle_admin 22, tes 1). `relieve_dead_winners` releva a la ganadora en adelante. Las ya ocultas se recuperaron el mismo día: 745 ofertas distintas (757 contaba dos veces las repetidas entre portales), relevadas a su anuncio nativo. Las 461 con sólo copia `legacy:*` no se tocaron.
 
 - **Qué:** la fusión deja a la perdedora con `merged_into = ganadora` y su
   encarnación activa intacta. Las tres ramas del archivado
@@ -498,7 +498,7 @@ esencial, más lo que añade esta revisión:
 
 #### ~~R-19~~ · `routers/documents.py` es el último lector de `jobs` y `match_results`, y lee vacío para todo lo posterior al corte — MEDIA
 
-> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`. `jobs` ya no la lee nadie; `match_results` conserva un lector (habilidades de lo anterior al corte). Retirar las tablas es **[P]**.
+> **CERRADO 2026-12-29** — PR #122, BFF `point5-28fa9a1`. Las dos tablas se retiraron después (PR #124, migración `b8d4e1f7a206`, BFF `point5-589c48f`), con volcado previo.
 
 - **Qué:** ≈102-106 (`select(Job)` para referencias de 32 caracteres o menos) y
   ≈242-252 (`select(MatchResult)`). Una referencia de 32 hex posterior al
@@ -844,6 +844,8 @@ push no hay despliegue, y el despliegue no espera al CI.
 
 #### R-43 · El host de desarrollo: 21 GB de WAL retenidos por un slot huérfano, disco al 92 % y stack local de septiembre — ALTA (local)
 
+> **PARCIAL 2026-12-29** — paso 2 hecho: slot `jobhunt_shadow` retirado, `pg_wal` de 22 GB a 81 MB, disco al 88 %. Quedan los pasos 1, 3, 4 y 5.
+
 - **Qué:** el postgres local conserva el slot `jobhunt_shadow` inactivo con
   21 GB (`max_slot_wal_keep_size = -1`); cada corrida de tests añade WAL que no
   se recicla. El `swissjob-core-worker` local es del 28-09 y sigue corriendo
@@ -909,7 +911,7 @@ push no hay despliegue, y el despliegue no espera al CI.
 
 #### R-47 · El supervisor pierde el aviso si el envío falla — MEDIA
 
-> **PARCIAL 2026-12-29** — PR #117: reintento cada hora, registro recortado. **Queda [P]:** Dockerfile muerto, #6 y #56. Publicado en el NAS y corriendo desde las 01:40 del 29-12.
+> **PARCIAL 2026-12-29** — PR #117: reintento cada hora, registro recortado. Dockerfile retirado (PR #124). **Queda [P]:** #6 y #56. Publicado en el NAS y corriendo desde las 01:40 del 29-12.
 
 - `scripts/nas/supervisor_contenedores.sh` ≈139-141: tras un `NO ENVIADO`
   escribe igualmente `mal` y no reintenta hasta el recordatorio de 6 h. Su
@@ -941,7 +943,9 @@ push no hay despliegue, y el despliegue no espera al CI.
   agente sólo existen en el disco de R-43. **Guía:** propón al propietario un
   repositorio PRIVADO o una copia periódica cifrada; no los metas en este repo.
 
-#### R-50 · Ficheros, composes y scripts que ya no hacen nada — BAJA [P] (todo son borrados)
+#### ~~R-50~~ · Ficheros, composes y scripts que ya no hacen nada — BAJA
+
+> **CERRADO 2026-12-29** — PR #124. Tres se conservan porque sí tienen uso: `deploy/nas/rehearsal-r5.yml` (define `redis-core`, vivo), `docker-compose.qnap.yml` (lo monta `docker-compose.yml`) y `PROMPT_AUDITORIA.md` (lanza el contrato de `INVARIANTES.md`). Las transformaciones de un solo uso de `deploy_nas.sh` siguen: las exige `check_source_ownership.py`.
 
 - Sin ninguna referencia: `audit-fixes-20260923/`, `HALLAZGOS.md`,
   `AUDITORIA-2026-09-27.md`, `PROMPT_AUDITORIA.md`,
@@ -1075,8 +1079,8 @@ errores) y `DT148_RELEVO.md`.
 | Id | Ámbito | Gravedad | Estado |
 |---|---|---|---|
 | S-01 | Alta de cuentas del BFF y límites de los endpoints que gastan cuota de IA | ALTA | **Cerrado 2026-12-29** (PR #122) |
-| S-02 | Historial publicado del backend del Portfolio | ALTA | Medido; queda **[P]** |
-| S-03 | Composes versionados de la raíz fuera del guard | MEDIA | **[P]**, va con R-50 |
+| S-02 | Historial del backend del Portfolio | ALTA | Cerrado 2026-12-29: reescrito |
+| S-03 | Composes versionados de la raíz fuera del guard | MEDIA | Retirados dos (PR #124); queda `docker-compose.qnap.yml`, que exige tocar `docker-compose.yml` **[P]** |
 | S-04 | Puntos ciegos de `check_no_secrets.py` | MEDIA | **Cerrado 2026-12-29** (PR #117) |
 | S-05 | Aislamiento de red y de Redis entre aplicaciones en el NAS | MEDIA | **[P]** |
 | S-06 | Auditoría de dependencias en CI y versiones atrasadas | MEDIA | Versiones al día; el job de CI sigue siendo **[P]** |

@@ -68,7 +68,7 @@ services:
       SMTP_USER: ${SMTP_USER}
       TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
       FEED_WARMUP_INTERVAL_SECONDS: '600'
-    image: swissjob-backend:point5-28fa9a1
+    image: swissjob-backend:point5-589c48f
     logging:
       driver: json-file
       options:
@@ -169,7 +169,7 @@ services:
       SMTP_PORT: '587'
       SMTP_USER: ${SMTP_USER}
       TEACHER_ALERT_EMAIL: ${TEACHER_ALERT_EMAIL}
-    image: swissjob-backend:point5-28fa9a1
+    image: swissjob-backend:point5-589c48f
     logging:
       driver: json-file
       options:
