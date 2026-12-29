@@ -83,17 +83,8 @@ TestSessionLocal = async_sessionmaker(
     test_engine, class_=AsyncSession, expire_on_commit=False
 )
 
-# DDL que `create_all` no cubre: columna tsvector, su índice GIN y el trigger
-# que la mantiene.
+# DDL que `create_all` no cubre: los triggers de entrega del perfil.
 _EXTRA_DDL = (
-    "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS search_vector tsvector",
-    "CREATE INDEX IF NOT EXISTS ix_jobs_search_vector ON jobs USING GIN (search_vector)",
-    "DROP TRIGGER IF EXISTS tsvector_update_jobs ON jobs",
-    "CREATE TRIGGER tsvector_update_jobs "
-    "BEFORE INSERT OR UPDATE OF title, description, company "
-    "ON jobs FOR EACH ROW EXECUTE FUNCTION "
-    "tsvector_update_trigger("
-    "search_vector, 'pg_catalog.simple', title, description, company)",
     *runpy.run_path(
         str(
             Path(__file__).resolve().parents[1]

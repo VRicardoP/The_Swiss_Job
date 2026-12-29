@@ -88,8 +88,6 @@ class DocumentGeneratorService:
         job_company: str,
         job_description: str,
         job_tags: list[str],
-        matching_skills: list[str] | None = None,
-        missing_skills: list[str] | None = None,
         language: str = "en",
     ) -> str:
         """Generate a tailored CV in Markdown format."""
@@ -103,8 +101,6 @@ class DocumentGeneratorService:
             job_company,
             job_description,
             job_tags,
-            matching_skills,
-            missing_skills,
         )
         return await self._call_llm(system_prompt, user_prompt)
 
@@ -116,8 +112,6 @@ class DocumentGeneratorService:
         job_company: str,
         job_description: str,
         job_tags: list[str],
-        matching_skills: list[str] | None = None,
-        missing_skills: list[str] | None = None,
         language: str = "en",
     ) -> str:
         """Generate a tailored cover letter in Markdown format."""
@@ -131,8 +125,6 @@ class DocumentGeneratorService:
             job_company,
             job_description,
             job_tags,
-            matching_skills,
-            missing_skills,
         )
         return await self._call_llm(system_prompt, user_prompt)
 
@@ -173,15 +165,9 @@ class DocumentGeneratorService:
         job_company: str,
         job_description: str,
         job_tags: list[str],
-        matching_skills: list[str] | None,
-        missing_skills: list[str] | None,
     ) -> str:
         skills_text = ", ".join(skills) if skills else "Not specified"
         tags_text = ", ".join(job_tags) if job_tags else "Not specified"
-        matching_text = (
-            ", ".join(matching_skills) if matching_skills else "Not analyzed"
-        )
-        missing_text = ", ".join(missing_skills) if missing_skills else "Not analyzed"
         offer = offer_block(
             f"**Title:** {job_title}\n"
             f"**Company:** {job_company}\n"
@@ -194,9 +180,6 @@ class DocumentGeneratorService:
             f"{cv_text[:6000]}\n\n"
             f"## Candidate's Skills\n{skills_text}\n\n"
             f"## Target Job\n{offer}\n\n"
-            f"## Match Analysis\n"
-            f"**Matching Skills:** {matching_text}\n"
-            f"**Missing Skills (do NOT invent these):** {missing_text}\n\n"
             f"Generate the tailored CV now."
         )
 
@@ -208,14 +191,9 @@ class DocumentGeneratorService:
         job_company: str,
         job_description: str,
         job_tags: list[str],
-        matching_skills: list[str] | None,
-        missing_skills: list[str] | None,
     ) -> str:
         skills_text = ", ".join(skills) if skills else "Not specified"
         tags_text = ", ".join(job_tags) if job_tags else "Not specified"
-        matching_text = (
-            ", ".join(matching_skills) if matching_skills else "Not analyzed"
-        )
         offer = offer_block(
             f"**Title:** {job_title}\n"
             f"**Company:** {job_company}\n"
@@ -228,7 +206,6 @@ class DocumentGeneratorService:
             f"{cv_text[:4000]}\n\n"
             f"## Candidate's Skills\n{skills_text}\n\n"
             f"## Target Job\n{offer}\n\n"
-            f"## Skills That Match\n{matching_text}\n\n"
             f"Generate the cover letter now."
         )
 

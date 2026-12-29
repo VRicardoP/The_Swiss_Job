@@ -7,7 +7,6 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.job import Job
 from models.user import User
 from tests.conftest import random_email
 
@@ -47,30 +46,6 @@ async def _register_and_get_token(client: AsyncClient) -> tuple[str, str]:
     return resp.json()["access_token"], email
 
 
-async def _insert_job(db: AsyncSession, idx: int = 0) -> str:
-    valid_columns = {c.key for c in Job.__table__.columns}
-    data = {
-        "hash": f"doc{idx:029d}"[:32],
-        "source": "test_source",
-        "title": f"Senior Python Developer {idx}",
-        "company": f"SwissTech Corp {idx}",
-        "url": f"https://example.com/job/doc/{idx}",
-        "description": (
-            "We are looking for a Senior Python Developer with experience "
-            "in FastAPI, PostgreSQL, and Docker."
-        ),
-        "location": "Zurich, ZH",
-        "canton": "ZH",
-        "remote": False,
-        "tags": ["python", "fastapi", "postgresql", "docker"],
-        "is_active": True,
-    }
-    job = Job(**{k: v for k, v in data.items() if k in valid_columns})
-    db.add(job)
-    await db.commit()
-    return data["hash"]
-
-
 async def _set_cv_text(db: AsyncSession, user_email: str) -> None:
     """Set CV text on user's profile for testing."""
     user = (await db.execute(select(User).where(User.email == user_email))).scalar_one()
@@ -101,7 +76,7 @@ class TestDocumentValidation:
         self, client: AsyncClient, db_session: AsyncSession
     ):
         token, _ = await _register_and_get_token(client)
-        job_hash = await _insert_job(db_session)
+        job_hash = "d" * 32
         resp = await client.post(
             "/api/v1/documents/generate",
             headers=_auth(token),
@@ -131,7 +106,7 @@ class TestDocumentValidation:
     ):
         token, email = await _register_and_get_token(client)
         await _set_cv_text(db_session, email)
-        job_hash = await _insert_job(db_session, idx=99)
+        job_hash = "d" * 32
         resp = await client.post(
             "/api/v1/documents/generate",
             headers=_auth(token),
@@ -144,7 +119,7 @@ class TestDocumentValidation:
     ):
         token, email = await _register_and_get_token(client)
         await _set_cv_text(db_session, email)
-        job_hash = await _insert_job(db_session, idx=98)
+        job_hash = "d" * 32
         resp = await client.post(
             "/api/v1/documents/generate",
             headers=_auth(token),

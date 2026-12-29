@@ -254,11 +254,7 @@ jobs:
           # `dev` es un OVERRIDE y se valida combinado con la base.
           docker compose -f docker-compose.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
-          for f in docker-compose.prod.yml \
-                   docker-compose.core-local.yml; do
-            echo "== $f"
-            docker compose -f "$f" config -q
-          done
+          docker compose -f docker-compose.core-local.yml config -q
           # T13 §7: la topologia REAL del NAS esta versionada en deploy/nas con los
           # secretos sustituidos por variables. Este paso impide que vuelvan.
           #
@@ -282,8 +278,7 @@ jobs:
           # `--no-env-resolution` valida el modelo sin abrirlos. El `.resource`
           # es un override de limites y va combinado con su base.
           for f in deploy/nas/core.configured.yml deploy/nas/swissjob.configured.yml \
-                   deploy/nas/rehearsal-r5.yml docker-compose.qnap.yml \
-                   docker-compose.rehearsal.qnap.yml; do
+                   deploy/nas/rehearsal-r5.yml docker-compose.qnap.yml; do
             echo "== $f"
             docker compose -f "$f" config -q --no-env-resolution
           done

@@ -220,7 +220,7 @@ def default_client_factory() -> httpx.AsyncClient:
 
 @dataclass
 class CoreJobView:
-    """Vista duck-type de models.job.Job con los campos que consume el
+    """Vista de la oferta con los campos que consume el
     mapeo del router (_to_match_response)."""
 
     title: str
@@ -243,7 +243,7 @@ class CoreJobView:
 
 @dataclass
 class CoreMatchView:
-    """Vista duck-type de models.match_result.MatchResult para el router.
+    """Vista de la evaluación para el router.
 
     Scores/explicacion/skills y feedback vienen del CORE (lectura del feed);
     status, urgencia y borrador llevan los defaults del modelo legacy (el
