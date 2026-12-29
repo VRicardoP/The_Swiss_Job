@@ -226,7 +226,6 @@ if settings.CORE_SAVED_SEARCH_EXECUTION_ENABLED:
 
 celery_app.conf.include = [
     "jobhunt_core.tasks.maintenance",
-    "jobhunt_core.tasks.ping",
     "jobhunt_core.tasks.harvest",
     "jobhunt_core.tasks.embedding",
     "jobhunt_core.tasks.matching",

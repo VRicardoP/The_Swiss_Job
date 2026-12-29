@@ -388,15 +388,24 @@ def _native_source_ref(source_name, external_id, title, detected_at):
     return f"native:{identity}:{detected_at:%Y-%m}"
 
 
-async def _project_native_observation(session, monitor, vacancy_id, values, cutoff):
-    """Attach one native corpus vacancy while preserving recent legacy identity."""
+async def _project_native_observation(
+    session, monitor, vacancy_id, values, cutoff, live_vacancies
+):
+    """Attach one native corpus vacancy while preserving recent legacy identity.
+
+    El título sólo adopta filas HEREDADAS que no sean ya de otra vacante del
+    mismo lote: dos vacantes pueden compartir título (R-09). Una fila nativa
+    reciente se reconoce por su identidad, aunque cambien el mes o la vacante.
+    """
     existing = (
         (
             await session.execute(
                 sa.text(
                     "SELECT * FROM school_job_details WHERE monitor_id=:monitor AND ("
                     "source_ref=:ref OR vacancy_id=:vacancy OR "
-                    "(metadata->>'title'=:title AND created_at>=:cutoff)) "
+                    "(created_at>=:cutoff AND (starts_with(source_ref,:identity) OR "
+                    "(metadata->>'title'=:title AND source_ref NOT LIKE 'native:%' "
+                    "AND (vacancy_id IS NULL OR vacancy_id<>ALL(:live)))))) "
                     "ORDER BY (source_ref=:ref) DESC,(vacancy_id=:vacancy) DESC,created_at DESC "
                     "LIMIT 1 FOR UPDATE"
                 ),
@@ -404,8 +413,10 @@ async def _project_native_observation(session, monitor, vacancy_id, values, cuto
                     "monitor": monitor["id"],
                     "ref": values["dedup_key"],
                     "vacancy": vacancy_id,
+                    "identity": values["dedup_key"].rpartition(":")[0],
                     "title": values["title"],
                     "cutoff": cutoff,
+                    "live": live_vacancies,
                 },
             )
         )
@@ -550,5 +561,6 @@ async def project_native_listings(session, source_name, listings):
                 vacancy_id,
                 _scored_observation(monitor, base),
                 cutoff,
+                list(vacancies.values()),
             )
     return created

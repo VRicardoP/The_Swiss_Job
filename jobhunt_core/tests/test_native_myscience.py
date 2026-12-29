@@ -347,16 +347,17 @@ def test_a_non_iso_date_is_dropped_rather_than_guessed(monkeypatch):
     assert "date" not in result.listings[0].payload
 
 
-def test_the_listing_parser_reproduces_the_scraper_selectors():
-    from jobhunt_core.harvest.providers.native_myscience import _records
-
+def test_the_listing_parser_reproduces_the_scraper_selectors(monkeypatch):
     # A card outside #results_table is not a result; one inside with no title
     # is not an offer.
     html = '<div itemscope><div class="results_title">outside</div></div>' + listing(
         record(1, location="Bern / Z&uuml;rich")
         + '<div itemscope><a href="/jobs/id1-x"></a></div>'
     )
-    stubs = _records(html)
+    result, _requests = fetch(
+        {1: html}, monkeypatch=monkeypatch, details=detail(logo=False)
+    )
+    stubs = [row.payload for row in result.listings]
 
     assert [stub["id"] for stub in stubs] == ["70451"]
     assert stubs[0]["company"] == "ETH Zürich"

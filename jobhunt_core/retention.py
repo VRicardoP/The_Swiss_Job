@@ -131,13 +131,37 @@ _OBSERVATIONS_SQL = (
     "               LIMIT :tope)"
 )
 
+# Runs de cosecha (R-14): ~50.000 filas/año, y cada despacho agrupa la tabla
+# entera para el último intento por scope. Quien las lee mira horas o días: el
+# backoff llega a 48 h, la cadencia más larga es semanal y el lease dura 900 s.
+# Salud y kill-switch leen `source_scope_state`, no esto.
+HARVEST_RUN_RETENTION_DAYS = 90
+
+_SCOPE_RUNS_SQL = (
+    "DELETE FROM source_harvest_runs "
+    "WHERE ctid IN (SELECT ctid FROM source_harvest_runs "
+    "               WHERE started_at < now() - make_interval(days => :dias) "
+    "               LIMIT :tope)"
+)
+
+# El padre, sólo sin hijos: re-armar un scope renueva su `started_at` y no el
+# del run, y la FK no tiene CASCADE.
+_HARVEST_RUNS_SQL = (
+    "DELETE FROM harvest_runs "
+    "WHERE ctid IN (SELECT h.ctid FROM harvest_runs h "
+    "               WHERE h.started_at < now() - make_interval(days => :dias) "
+    "                 AND NOT EXISTS (SELECT 1 FROM source_harvest_runs s "
+    "                                 WHERE s.run_id = h.id) "
+    "               LIMIT :tope)"
+)
+
 
 async def purge_retention(session: AsyncSession) -> dict:
     """Una pasada de retención. Devuelve conteos JSON-serializables (tarea).
 
     ORDEN OBLIGATORIO: entregas antes que eventos — el barrido de eventos
     huérfanos solo encuentra algo si las entregas de ese evento ya cayeron en
-    la MISMA transacción.
+    la MISMA transacción. Igual con los scopes de un run y su run.
 
     Idempotente: la segunda pasada del mismo día no encuentra nada que borrar.
     """
@@ -155,8 +179,9 @@ async def purge_retention(session: AsyncSession) -> dict:
         "eventos": await borrar(_OUTBOX_SQL, outbox_dias),
         "evaluaciones": await borrar(_EVALS_SQL, evals_dias),
         "observaciones": await borrar(_OBSERVATIONS_SQL, 0),
-        "tope_por_pasada": tope,
+        "scopes_de_run": await borrar(_SCOPE_RUNS_SQL, HARVEST_RUN_RETENTION_DAYS),
+        "runs_de_cosecha": await borrar(_HARVEST_RUNS_SQL, HARVEST_RUN_RETENTION_DAYS),
     }
-    if any(result[k] for k in ("entregas", "eventos", "evaluaciones", "observaciones")):
+    if any(result.values()):
         logger.info("purge_retention: %s", result)
-    return result
+    return {**result, "tope_por_pasada": tope}

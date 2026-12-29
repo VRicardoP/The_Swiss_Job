@@ -289,3 +289,26 @@ def test_reaching_a_declared_budget_is_complete_but_not_exhaustive(monkeypatch):
 
     assert [offset for offset, _limit in requests] == [0]
     assert result.complete is True and result.exhaustive is False
+
+
+@pytest.mark.parametrize(
+    "first_page, exhaustive",
+    [([row(1)], False), ([row(1), row(2)], True)],
+    ids=["clipped", "whole"],
+)
+def test_only_a_sweep_that_saw_the_announced_total_is_exhaustive(
+    first_page, exhaustive, monkeypatch
+):
+    """R-05: a portal that clips `limit` ends the offsets with offers unseen."""
+    from jobhunt_core.harvest.providers import native_stelle_admin as module
+
+    monkeypatch.setattr(module, "PAGE_SIZE", 2)
+    pages = {
+        0: body(first_page, total=3, offset=0),
+        2: body([row(3)], total=3, offset=2),
+    }
+    result, requests = fetch(pages, monkeypatch=monkeypatch)
+
+    assert [offset for offset, _limit in requests] == [0, 2]
+    assert result.complete is True
+    assert result.exhaustive is exhaustive

@@ -174,8 +174,8 @@ def test_page_full_of_unparseable_offers_is_a_failure_too(monkeypatch):
 def test_empty_list_is_a_legitimate_end_of_pagination(monkeypatch):
     result, seen = fetch([page([JOB]), page([])], monkeypatch=monkeypatch)
     assert len(seen) == 2 and result.complete is True and result.error is None
-    # D7: la página vacía es el fin del listado entero.
-    assert result.exhaustive is True
+    # R-54: ni la página vacía respalda cierres por ausencia en esta fuente.
+    assert result.exhaustive is False
 
 
 def test_late_failure_preserves_the_valid_prefix(monkeypatch):

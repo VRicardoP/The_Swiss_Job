@@ -292,6 +292,8 @@ class StelleAdminProvider(BaseProvider):
             # impedía que el kill-switch reseteara su contador de bloqueos. El
             # recuento viaja en el cursor y `health` vigila la PROPORCIÓN.
             complete=swept(exhausted, pages, budget),
-            # Hasta el `total` que anuncia el propio portal (D7).
-            exhaustive=exhausted,
+            # D7: lo RECIBIDO tiene que cubrir el `total` que anuncia el portal.
+            # Los offsets solos no lo prueban: si recorta `limit`, se agotan con
+            # ofertas sin ver y `close_disappeared` las cerraría vivas (R-05).
+            exhaustive=exhausted and seen >= announced,
         )
