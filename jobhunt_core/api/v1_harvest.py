@@ -1,6 +1,7 @@
 """Authenticated manual harvest dispatch for trusted service consumers."""
 
 import hashlib
+import uuid
 from datetime import datetime
 from typing import Literal
 
@@ -10,7 +11,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import DBAPIError
 
 from jobhunt_core import runs, source_aggregate
-from jobhunt_core.api.deps import ApiError, get_session, require_scope
+from jobhunt_core.api.deps import (
+    ApiError,
+    get_session,
+    require_own_profile,
+    require_scope,
+)
 from jobhunt_core.api.http_contract import json_response, request_hash, with_etag
 from jobhunt_core.api.idempotency import run_idempotent
 from jobhunt_core.tasks.harvest import run_scope_task
@@ -27,6 +33,7 @@ class HarvestRunAcceptedDTO(BaseModel):
 
 
 class SourceAggregateItemDTO(BaseModel):
+    vacancy_id: uuid.UUID
     external_id: str
     provider_id: str | None = None
     url: str
@@ -174,17 +181,23 @@ async def get_source_recent(
     request: Request,
     source: str = Path(min_length=1, max_length=100),
     item_limit: int = Query(200, ge=1, le=500),
+    exclude_dismissed_for: uuid.UUID | None = Query(None),
     session=Depends(get_session),
     principal=Depends(require_scope("vacancies:read")),
 ):
     """Recent items, total and harvest state of a source, without the
     per-dimension counts that make /aggregate scan every row."""
-    del principal
     source = _source_name(source)
+    if exclude_dismissed_for is not None:
+        await require_own_profile(session, exclude_dismissed_for, principal)
     recent = await _bounded_read(
         session,
         lambda: source_aggregate.fetch_source_recent(
-            session, source, item_limit=item_limit, lease=runs.SCOPE_LEASE_S
+            session,
+            source,
+            item_limit=item_limit,
+            lease=runs.SCOPE_LEASE_S,
+            dismissed_for=exclude_dismissed_for,
         ),
     )
     if recent is None:
