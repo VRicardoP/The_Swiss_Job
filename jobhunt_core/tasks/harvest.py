@@ -13,11 +13,11 @@ import logging
 import uuid
 from typing import Any
 
-import httpx
 import sqlalchemy as sa
 
 from jobhunt_core.celery_app import celery_app
 from jobhunt_core.database import task_session_factory
+from jobhunt_core.harvest.outbound import harvest_client
 from jobhunt_core.harvest.provider import ProviderConfigError
 from jobhunt_core.harvest.providers import UnknownProviderError, get_provider
 from jobhunt_core.harvest.runner import run_scope
@@ -430,7 +430,7 @@ async def _run_scope_impl(
         )
         try:
             async with heartbeat:
-                async with httpx.AsyncClient() as http:
+                async with harvest_client() as http:
                     result = await run_scope(
                         scope_id,
                         provider,
