@@ -57,14 +57,9 @@
   cada 5 min, salud de watchlist cada 6 h y alerta de profesor cada 6 h, por reloj (que
   lee el CATÁLOGO DEL CORE, no `jobs`). El digest de watchlist se retiró
   (A-10, 2026-12-09): leía `match_results`, sin escritor
-- **`jobs` es un ARCHIVO de sólo lectura.** Última alta en producción:
-  11-10-2026; no tiene ningún escritor desde el corte de la cosecha. Desde R-19 (DT-151)
-  tampoco la lee nadie; retirar la tabla es decisión del propietario. A-21 (2026-12-09) retiró el overlay local de feedback y el ajuste
-  `CORE_FEEDBACK_ENABLED`: el core es el único escritor de feedback y
-  `match_results` ya no tiene escritor latente. DT-148 retiró lo que la escribía o
-  la barría: chequeo nocturno de URLs, limpieza de caducadas a 60 días, digest
-  diario de matches y el vertical local de candidaturas (`job_applications`,
-  con cero filas en toda su vida)
+- **`jobs` y `match_results` NO existen** desde el 2026-12-29 (migración
+  `b8d4e1f7a206`, irreversible; volcado previo en el equipo del propietario). El
+  catálogo y el feedback viven en el núcleo, que es su único escritor
 - **Core**: paquete `jobhunt_core/` — API v1 FastAPI (`core-api`, puerto 8003 en
   local) y Celery con **beat embebido** (`-B`). La agenda es `beat_schedule` en
   `jobhunt_core/celery_app.py` (15 entradas fijas y 1 condicional; la
@@ -614,10 +609,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml \
 #  - `F401` de imports por efecto lateral: `arbeitnow` llama a `register_handlers()`
 #    al cargarse (línea 102). Sin el import no se registra el extractor.
 
-# Migraciones legacy (cabeza `a7c3d9e2f5b1`, leída de la base el 2026-10-20: es la
-# de DT-148 que retira `job_applications` y el tipo `public.application_status`.
-# La anterior, `d3a7c1f60b84`, puso clock_timestamp() en los defaults de
-# jobs.first_seen_at/last_seen_at y match_results.created_at). `alembic check` es
+# Migraciones legacy (cabeza `b8d4e1f7a206`, 2026-12-29: retira `jobs` y
+# `match_results`; su downgrade se niega). `alembic check` es
 # paso del CI: si tocas un modelo sin migrar, el CI lo dice.
 docker compose exec backend alembic upgrade head
 docker compose exec backend alembic revision --autogenerate -m "descripcion"
@@ -686,8 +679,7 @@ backend/             # EL BFF. API para el frontend + avisos por email
   scrapers/swiss_schools_config.py  # tabla de colegios vigilados, no un scraper
   tasks/             #   maintenance (purga de refresh), watchlist, alert, profile,
                      #   language. Sin cosecha: la hace el core
-  models/            #   SQLAlchemy. `jobs` y `match_results` son ARCHIVO: no se escriben;
-                     #   de `match_results` sólo lee `documents.py` (skills de lo antiguo)
+  models/            #   SQLAlchemy. Sin ofertas ni evaluaciones: son del core
 
 frontend/src/        # React + Vite. `/match` pide 50 por categoría; 3000 es el respaldo
                      # si fallan las facetas. «AI Job Match» es OTRA ventana, la del Portfolio

@@ -19,7 +19,6 @@ from core.rate_limit import limiter
 from core.security import get_current_user
 from database import get_db
 from models.document_delivery import DocumentDelivery
-from models.match_result import MatchResult
 from models.user import User
 from schemas.documents import (
     DocType,
@@ -235,20 +234,6 @@ async def generate_document(
     # The catalog can serve core UUIDs with no local Job. Preserve that
     # reference; generation must not create a second copy of the corpus.
     job = await _load_job(db, body.job_hash)
-    # Sólo las referencias antiguas tienen fila aquí: el core no calcula estas
-    # skills (EvaluationDTO las sirve siempre nulas), así que no hay otra fuente.
-    match_result = (
-        await db.execute(
-            select(MatchResult).where(
-                MatchResult.user_id == current_user.id,
-                MatchResult.job_hash == body.job_hash,
-            )
-        )
-    ).scalar_one_or_none()
-
-    matching_skills = match_result.matching_skills if match_result else None
-    missing_skills = match_result.missing_skills if match_result else None
-
     # One snapshot drives both the cache identity and the actual LLM call.
     inputs = dict(
         cv_text=profile.cv_text,
@@ -257,8 +242,6 @@ async def generate_document(
         job_company=job.company,
         job_description=job.description or "",
         job_tags=list(job.tags or []),
-        matching_skills=list(matching_skills) if matching_skills is not None else None,
-        missing_skills=list(missing_skills) if missing_skills is not None else None,
         language=body.language,
     )
     redis = getattr(request.app.state, "redis_client", None)

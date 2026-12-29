@@ -3,15 +3,14 @@
 import json
 import uuid
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy import select, update
 
 from config import settings
-from models.job import Job
-from models.match_result import MatchResult
+from services.matching.core_client import CoreMatchView
 from services.matching.identity import set_profile_link
 from services.schools import CoreSchools, CoreUnavailableError, resolve_schools
 from services.schools.http_client import SchoolClient
@@ -19,7 +18,7 @@ from services.schools.presentation import (
     clear_school_presentation_cache,
     overlay_school_results,
 )
-from tests.seeds import seed_job, seed_match, JOB_HASH
+from tests.seeds import JOB_HASH
 
 
 async def _register(client):
@@ -184,11 +183,6 @@ async def test_watchlist_writes_only_core_and_uses_core_calendar_metadata(
     client, db_session, monkeypatch
 ):
     uid, headers = await _register(client)
-    await seed_job(db_session)
-    await seed_match(
-        db_session, uid, application_status="reviewed", draft_letter="OLD LOCAL"
-    )
-    await db_session.commit()
     pid = uuid.uuid4()
     await set_profile_link(db_session, uid, pid)
     api = SchoolApi(pid)
@@ -209,11 +203,6 @@ async def test_watchlist_writes_only_core_and_uses_core_calendar_metadata(
     )
     assert response.status_code == 200, response.text
     assert api.items[0]["status"] == "sent"
-    local = await db_session.scalar(
-        select(MatchResult).where(MatchResult.user_id == uid)
-    )
-    await db_session.refresh(local)
-    assert (local.application_status, local.draft_letter) == ("reviewed", "OLD LOCAL")
     assert (await client.get(base + "/draft", headers=headers)).status_code == 404
     calendar = await client.get(base + "/calendar.ics", headers=headers)
     assert calendar.status_code == 200 and "Core School" in calendar.text
@@ -266,22 +255,32 @@ async def test_core_state_ownership_is_checked():
         await client.states(api.pid)
 
 
-async def test_feed_overlay_does_not_dirty_local_match(client, db_session, monkeypatch):
+async def test_feed_overlay_does_not_mutate_the_served_match(
+    client, db_session, monkeypatch
+):
     uid, _ = await _register(client)
-    await seed_job(db_session)
-    await seed_match(db_session, uid, application_status="sent", draft_letter="LOCAL")
-    await db_session.flush()
-    await db_session.execute(
-        update(Job).where(Job.hash == JOB_HASH).values(tags=["zis_zurich"])
-    )
-    await db_session.commit()
     pid = uuid.uuid4()
     await set_profile_link(db_session, uid, pid)
     api = SchoolApi(pid)
     api.install(monkeypatch)
-    job = await db_session.scalar(select(Job).where(Job.hash == JOB_HASH))
-    match = await db_session.scalar(
-        select(MatchResult).where(MatchResult.user_id == uid)
+    job = SimpleNamespace(hash=JOB_HASH, tags=["zis_zurich"], company="Local Co")
+    match = CoreMatchView(
+        id=uuid.uuid4(),
+        job_hash=JOB_HASH,
+        score_final=80,
+        score_embedding=0.8,
+        score_salary=0.5,
+        score_location=0.5,
+        score_recency=0.5,
+        score_llm=0.5,
+        explanation=None,
+        matching_skills=[],
+        missing_skills=[],
+        feedback=None,
+        application_status="sent",
+        urgency_score=0,
+        draft_letter="LOCAL",
+        created_at=datetime.now(timezone.utc),
     )
     result = await overlay_school_results(
         db_session, uid, [{"match": match, "job": job}]
@@ -296,4 +295,3 @@ async def test_feed_overlay_does_not_dirty_local_match(client, db_session, monke
     assert again[0]["school"].name == "Core School"
     assert api.calls == calls
     assert match.application_status == "sent" and match.draft_letter == "LOCAL"
-    assert match not in db_session.dirty

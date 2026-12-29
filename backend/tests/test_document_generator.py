@@ -43,16 +43,14 @@ class TestCacheKey:
 class TestBuildPrompts:
     def test_cv_prompt_defaults_when_empty(self):
         prompt = DocumentGeneratorService._build_cv_prompt(
-            "cv", [], "T", "C", "desc", [], None, None
+            "cv", [], "T", "C", "desc", []
         )
         assert "Not specified" in prompt  # skills / tags vacíos
-        assert "Not analyzed" in prompt  # matching / missing None
-        assert "do NOT invent" in prompt
 
     def test_cv_prompt_truncates_long_cv(self):
         long_cv = "x" * 10000
         prompt = DocumentGeneratorService._build_cv_prompt(
-            long_cv, ["a"], "T", "C", "desc", ["t"], ["m"], ["mm"]
+            long_cv, ["a"], "T", "C", "desc", ["t"]
         )
         # cv_text se corta a 6000 → no debe aparecer el bloque completo
         assert "x" * 6001 not in prompt
@@ -60,7 +58,7 @@ class TestBuildPrompts:
 
     def test_cover_letter_prompt_includes_job_fields(self):
         prompt = DocumentGeneratorService._build_cover_letter_prompt(
-            "cv", ["python"], "Editor", "ACME", "desc", ["tag"], ["python"], None
+            "cv", ["python"], "Editor", "ACME", "desc", ["tag"]
         )
         assert "Editor" in prompt
         assert "ACME" in prompt

@@ -4,12 +4,10 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import func, select
 from unittest.mock import AsyncMock
 from types import SimpleNamespace
 
 from config import settings
-from models.match_result import MatchResult
 from services.matching import core_client
 from services.matching.feedback import CoreFeedback, feedback_writer
 from services.matching.identity import set_profile_link
@@ -42,7 +40,6 @@ async def test_feedback_switch_serves_native_without_job_and_ignores_local_overl
     assert total == 1
     assert rows[0]["match"].job_hash == item["vacancy"]["id"]
     assert rows[0]["match"].feedback == "thumbs_up"
-    assert await db_session.scalar(select(func.count()).select_from(MatchResult)) == 0
 
 
 @pytest.mark.asyncio
@@ -73,7 +70,6 @@ async def test_feedback_router_never_falls_back_after_write_failure(
             path + "/implicit", headers=headers, json={"action": "opened"}
         )
     ).status_code == 503
-    assert await db_session.scalar(select(func.count()).select_from(MatchResult)) == 0
 
 
 @pytest.mark.asyncio

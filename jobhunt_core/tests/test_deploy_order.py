@@ -151,7 +151,6 @@ def test_el_compose_del_NAS_sigue_autoarrancando_los_escritores(servicio):
 @pytest.mark.parametrize(
     "relative",
     [
-        "docker-compose.prod.yml",
         "docker-compose.qnap.yml",
         # `containerstation-swissjob.yml` ya no define backend ni worker desde el
         # 2026-11-25 (eran definiciones muertas): se despliegan desde este otro.

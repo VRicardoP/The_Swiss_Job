@@ -18,9 +18,10 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.job_filter import PatternSuggestion
-from models.match_result import NEGATIVE_FEEDBACK
 
 logger = logging.getLogger(__name__)
+
+NEGATIVE_FEEDBACK = frozenset({"dismissed", "thumbs_down"})
 
 # Stop words multilingüe (DE/EN/FR/IT) + marcadores Swiss frecuentes
 _STOP_WORDS = frozenset(

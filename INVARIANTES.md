@@ -9,7 +9,7 @@ frontera que permite que la auditoría la corra un solo modelo de principio a fi
 que el código no da. Aquí no se afirma nada que no tenga un comando al lado.
 
 Línea base de la última verificación completa: **`fbab90e`**, 2026-09-27 (informe
-`AUDITORIA-2026-09-27.md`). Contrato corregido el 2026-09-28 con lo que esa corrida
+`AUDITORIA-2026-09-27.md`, en el historial de git). Contrato corregido el 2026-09-28 con lo que esa corrida
 destapó: dos esperados mal escritos, dos controles negativos que no rompían y una
 afirmación sin prueba.
 
