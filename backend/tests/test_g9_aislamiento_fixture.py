@@ -16,7 +16,6 @@ import pytest
 from sqlalchemy import func, select
 
 from database import Base
-from models.job import Job
 from models.user import User
 
 
@@ -33,17 +32,6 @@ async def test_la_base_llega_vacia_y_se_ensucia_para_el_siguiente(db_session, ro
     assert con_filas == {}, f"el test anterior dejó filas: {con_filas}"
 
     marca = uuid.uuid4().hex
-    db_session.add(
-        Job(
-            hash=f"g9iso{ronda}{marca}"[:32].ljust(32, "0"),
-            source="test_aislamiento",
-            title="Ensucia la base",
-            company="Acme",
-            url=f"https://example.com/g9-iso/{marca}",
-            description="Descripción cualquiera.",
-            is_active=True,
-        )
-    )
     db_session.add(
         User(
             email=f"g9-iso-{marca}@example.com",

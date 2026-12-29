@@ -7,9 +7,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
 
-from models.job import Job
 from routers.documents import _load_job
 from services.catalog import CoreUnavailableError
 from services.catalog.core_client import CoreCatalog
@@ -44,7 +42,6 @@ async def test_core_offer_resolves_without_local_job(db_session, monkeypatch, ou
             await _load_job(db_session, ref)
         assert error.value.status_code == {"missing": 404, "unavailable": 503}[outcome]
     catalog.get.assert_awaited_once_with(ref)
-    assert await db_session.scalar(select(Job).where(Job.hash == ref)) is None
 
 
 @pytest.mark.parametrize(
@@ -61,7 +58,7 @@ def test_document_reference_rejects_noncanonical_long_ids(ref):
 
 @pytest.mark.anyio
 async def test_school_reference_resolves_through_core(db_session, monkeypatch):
-    """R-19: una oferta de colegio viaja con 32 hex y no está en `jobs`."""
+    """R-19: una oferta de colegio viaja con 32 hex y no tiene UUID."""
     ref, vacancy_id = uuid.uuid4().hex, uuid.uuid4()
 
     def handler(request):

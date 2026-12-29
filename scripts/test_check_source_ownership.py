@@ -223,7 +223,6 @@ class TestLasFamiliasQueLEENelArbol:
             "backend/requirements.txt",
             "jobhunt_core/requirements.txt",
             "backend/Dockerfile.prod",
-            "docker-compose.prod.yml",
             "backend/.dockerignore",
         ],
     )

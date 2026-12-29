@@ -5,9 +5,7 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import func, select
 
-from models.match_result import MatchResult
 from services.matching.feedback import CoreFeedback
 from services.matching.port import CoreUnavailableError
 from tests.seeds import seeded  # noqa: F401
@@ -50,7 +48,6 @@ async def test_feedback_all_writes_without_local_match(seeded, db_session, legac
     writes = [r for r in requests if r.method != "GET"]
     assert len({r.headers["idempotency-key"] for r in writes}) == 3
     assert [r.method for r in writes] == ["PUT", "PUT", "POST"]
-    assert await db_session.scalar(select(func.count()).select_from(MatchResult)) == 0
 
 
 @pytest.mark.asyncio
@@ -68,7 +65,6 @@ async def test_feedback_fails_closed_on_core_error(seeded, db_session, response)
         await writer(db_session, lambda _: response).submit_feedback(
             user_id, str(uuid.uuid4()), "thumbs_up"
         )
-    assert await db_session.scalar(select(func.count()).select_from(MatchResult)) == 0
 
 
 @pytest.mark.asyncio

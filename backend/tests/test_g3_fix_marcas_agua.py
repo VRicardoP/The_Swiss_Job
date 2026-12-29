@@ -222,20 +222,3 @@ class TestP11AlertaProfesor:
             "tras un fallo de SMTP el aviso debe reintentarse, no perderse"
         )
         assert len(ok.sent) == 1
-
-
-@pytest.mark.asyncio
-class TestP11DefaultsDeReloj:
-    async def test_columnas_usan_clock_timestamp(self):
-        from models.job import Job as JobModel
-        from models.match_result import MatchResult
-
-        for column in (
-            JobModel.__table__.c.first_seen_at,
-            JobModel.__table__.c.last_seen_at,
-            MatchResult.__table__.c.created_at,
-        ):
-            rendered = str(column.server_default.arg).lower()
-            assert "clock_timestamp" in rendered, (
-                f"{column.name} sigue con now() = inicio de transacción"
-            )

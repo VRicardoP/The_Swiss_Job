@@ -13,31 +13,6 @@ class RemotePreference(str, enum.Enum):
     any = "any"
 
 
-class SalaryPeriod(str, enum.Enum):
-    yearly = "yearly"
-    monthly = "monthly"
-    hourly = "hourly"
-
-
-class Seniority(str, enum.Enum):
-    intern = "intern"
-    junior = "junior"
-    mid = "mid"
-    senior = "senior"
-    lead = "lead"
-    head = "head"
-    director = "director"
-
-
-class ContractType(str, enum.Enum):
-    full_time = "full_time"
-    part_time = "part_time"
-    contract = "contract"
-    internship = "internship"
-    apprenticeship = "apprenticeship"
-    temporary = "temporary"
-
-
 class MatchFeedback(str, enum.Enum):
     thumbs_up = "thumbs_up"
     thumbs_down = "thumbs_down"

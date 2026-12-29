@@ -99,9 +99,7 @@ SWISSJOB_RUNTIME_FILES = (
     "backend/Dockerfile",
     "backend/Dockerfile.prod",
     "docker-compose.yml",
-    "docker-compose.prod.yml",
     "docker-compose.qnap.yml",
-    "docker-compose.rehearsal.qnap.yml",
     "deploy/nas/containerstation-swissjob.yml",
     "deploy/nas/rehearsal-r5.yml",
     "deploy/nas/swissjob.configured.yml",
@@ -428,9 +426,6 @@ def _errores_del_arbol_retirado(sources: list) -> list[str]:
     prod_docker = (ROOT / "backend/Dockerfile.prod").read_text(encoding="utf-8")
     if "build-essential" in prod_docker:
         errors.append("SwissJob production image retains build-essential")
-    prod_compose = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
-    if "swissjob-worker:prod" in prod_compose:
-        errors.append("SwissJob production API and workers do not share one image")
     dockerignore = (ROOT / "backend/.dockerignore").read_text(encoding="utf-8")
     missing_recursive_ignores = sorted(
         {"**/__pycache__/", "**/*.pyc", "providers/"} - set(dockerignore.splitlines())
