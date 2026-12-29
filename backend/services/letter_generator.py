@@ -18,6 +18,7 @@ import asyncio
 import logging
 
 from scrapers.swiss_schools_config import WatchedSchool
+from utils.prompt_data import OFFER_IS_DATA, offer_block
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,7 @@ async def generate_draft_letter(
         return _fallback_template(school, job, profile, template_id)
 
     system = _SYSTEM_PROMPT_A if template_id == "A" else _SYSTEM_PROMPT_B
+    system = f"{system}\n{OFFER_IS_DATA}\n"
     user_prompt = _build_user_prompt(school, job, profile)
 
     try:
@@ -115,6 +117,12 @@ def _build_user_prompt(school: WatchedSchool, job, profile) -> str:
     languages = ", ".join(profile.languages or []) or "no especificadas"
     skills = ", ".join((profile.skills or [])[:15]) or "no especificadas"
     candidate_title = profile.title or "el/la candidato/a"
+    offer = offer_block(
+        f"- Título: {job.title}\n"
+        f"- Ubicación: {job.location or school.city}\n"
+        f"- URL: {job.url}\n"
+        f"- Idioma del anuncio: {job.language or 'desconocido'}"
+    )
 
     return f"""\
 ## Colegio
@@ -123,10 +131,7 @@ def _build_user_prompt(school: WatchedSchool, job, profile) -> str:
 - Tipo/notas: {school.notes or "sin notas"}
 
 ## Oferta
-- Título: {job.title}
-- Ubicación: {job.location or school.city}
-- URL: {job.url}
-- Idioma del anuncio: {job.language or "desconocido"}
+{offer}
 
 ## Perfil del candidato (resumen)
 - Título profesional: {candidate_title}

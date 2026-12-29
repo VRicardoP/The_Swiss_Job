@@ -14,11 +14,13 @@ import logging
 from config import settings
 from services.gemini_service import GeminiService
 from services.groq_service import GroqService
+from utils.prompt_data import OFFER_IS_DATA, offer_block
 
 logger = logging.getLogger(__name__)
 
 
-CV_SYSTEM_PROMPT = """You are an expert career consultant specializing in the Swiss job market. \
+CV_SYSTEM_PROMPT = (
+    """You are an expert career consultant specializing in the Swiss job market. \
 Your task is to adapt a candidate's CV to a specific job posting.
 
 RULES:
@@ -36,10 +38,15 @@ points focused on matching achievements), Education, Languages, Certifications (
 9. Write in {language}
 10. For Swiss market: use European date format, formal tone
 
-IMPORTANT: Generate ONLY the Markdown content. No preamble, no explanation, no commentary."""
+IMPORTANT: Generate ONLY the Markdown content. No preamble, no explanation, no commentary.
+
+"""
+    + OFFER_IS_DATA
+)
 
 
-COVER_LETTER_SYSTEM_PROMPT = """You are an expert career consultant specializing in the Swiss \
+COVER_LETTER_SYSTEM_PROMPT = (
+    """You are an expert career consultant specializing in the Swiss \
 job market. Your task is to write a personalized cover letter for a specific job posting.
 
 RULES:
@@ -59,7 +66,11 @@ where available
 (Sehr geehrte Damen und Herren for German, etc.)
 12. Include date and address placeholders in the header
 
-IMPORTANT: Generate ONLY the Markdown content. No preamble, no explanation, no commentary."""
+IMPORTANT: Generate ONLY the Markdown content. No preamble, no explanation, no commentary.
+
+"""
+    + OFFER_IS_DATA
+)
 
 
 class DocumentGeneratorService:
@@ -171,16 +182,18 @@ class DocumentGeneratorService:
             ", ".join(matching_skills) if matching_skills else "Not analyzed"
         )
         missing_text = ", ".join(missing_skills) if missing_skills else "Not analyzed"
+        offer = offer_block(
+            f"**Title:** {job_title}\n"
+            f"**Company:** {job_company}\n"
+            f"**Required Skills/Tags:** {tags_text}\n\n"
+            f"**Description:**\n{job_description[:4000]}"
+        )
 
         return (
             f"## Candidate's Current CV\n"
             f"{cv_text[:6000]}\n\n"
             f"## Candidate's Skills\n{skills_text}\n\n"
-            f"## Target Job\n"
-            f"**Title:** {job_title}\n"
-            f"**Company:** {job_company}\n"
-            f"**Required Skills/Tags:** {tags_text}\n\n"
-            f"## Job Description\n{job_description[:4000]}\n\n"
+            f"## Target Job\n{offer}\n\n"
             f"## Match Analysis\n"
             f"**Matching Skills:** {matching_text}\n"
             f"**Missing Skills (do NOT invent these):** {missing_text}\n\n"
@@ -203,16 +216,18 @@ class DocumentGeneratorService:
         matching_text = (
             ", ".join(matching_skills) if matching_skills else "Not analyzed"
         )
+        offer = offer_block(
+            f"**Title:** {job_title}\n"
+            f"**Company:** {job_company}\n"
+            f"**Required Skills/Tags:** {tags_text}\n\n"
+            f"**Description:**\n{job_description[:3000]}"
+        )
 
         return (
             f"## Candidate's Background\n"
             f"{cv_text[:4000]}\n\n"
             f"## Candidate's Skills\n{skills_text}\n\n"
-            f"## Target Job\n"
-            f"**Title:** {job_title}\n"
-            f"**Company:** {job_company}\n"
-            f"**Required Skills/Tags:** {tags_text}\n\n"
-            f"## Job Description\n{job_description[:3000]}\n\n"
+            f"## Target Job\n{offer}\n\n"
             f"## Skills That Match\n{matching_text}\n\n"
             f"Generate the cover letter now."
         )
