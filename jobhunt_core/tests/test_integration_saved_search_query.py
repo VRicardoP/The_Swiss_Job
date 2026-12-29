@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 from jobhunt_core.harvest.providers import legacy_shadow
 from jobhunt_core.harvest.types import RawListing
-from jobhunt_core.saved_search_query import matching_vacancies
+from jobhunt_core.saved_search_query import matching_query
 from jobhunt_core.tests.test_integration_offer import (
     db,  # noqa: F401  (fixture/marca de pytest: se importa para que la resuelva por nombre)
     pytestmark,  # noqa: F401  (fixture/marca de pytest: se importa para que la resuelva por nombre)
@@ -73,9 +73,8 @@ def test_full_text_and_structured_filters_over_canonical_offers(db):  # noqa: F8
             )
 
             async def matches(filters):
-                return {
-                    r.vacancy_id for r in await matching_vacancies(session, filters)
-                }
+                rows = await session.execute(*matching_query(filters))
+                return {r.vacancy_id for r in rows}
 
             assert await matches({"q": "Python backend"}) == {
                 ids[k] for k in ("wanted", "onsite", "unknown")

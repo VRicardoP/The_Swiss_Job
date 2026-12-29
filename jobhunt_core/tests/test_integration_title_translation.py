@@ -137,6 +137,28 @@ def test_traduce_solo_lo_pedido_sin_mandar_ingles_al_llm(tdb):
     assert groq.calls == 1 and again["translations"][str(vacs[de1])] == f"EN {de1}"
 
 
+def test_la_llamada_al_llm_no_retiene_una_transaccion(tdb):
+    """R-16: con la transacción abierta, cada petición lenta de Groq retenía una
+    conexión del pool hasta 50 s."""
+    factory, created = tdb
+    _tok, titles, vacs, _token = _seed(factory, created)
+    groq, abiertas = FakeGroq(), []
+
+    async def go():
+        async with factory() as s:
+
+            def handler(request):
+                abiertas.append(s.in_transaction())
+                return groq.handler(request)
+
+            return await tt.translate_vacancies(
+                s, [str(vacs[titles[0]])], transport=httpx.MockTransport(handler)
+            )
+
+    assert asyncio.run(go())["translated"] == 1
+    assert abiertas == [False]
+
+
 def test_sin_clave_no_llama_y_lo_dice(tdb, monkeypatch):
     factory, created = tdb
     _tok, titles, vacs, _token = _seed(factory, created)

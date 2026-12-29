@@ -36,6 +36,13 @@ Tres ramas, todas set-based e idempotentes:
    invariante "archivada ⇒ sin encarnación activa": si la oferta reaparece,
    la vía de reactivación abre vacante nueva y limpia.
 
+FUSIONADAS (R-02): una ganadora cuyo portal retira el anuncio NO se archiva si
+alguna de sus perdedoras sigue publicada; se queda sin archivar y, al final del
+barrido, `dedup_merge.relieve_dead_winners` le da el relevo. Archivarla ocultaba
+una oferta viva: las perdedoras no se sirven y nada las recupera (10.928 en
+producción el 2026-12-29). Para que «sigue publicada» sea verdad, las ramas 0 y
+2 cierran también las encarnaciones de las perdedoras; a ellas no las archivan.
+
 Concurrencia: `FOR UPDATE SKIP LOCKED` — el sink bloquea vacantes en sus runs
 (`_lock_vacancies`, ORDER BY id); saltarse una fila bloqueada no deja hueco
 (la recoge el siguiente barrido diario) y evita deadlocks por orden de lock.
@@ -50,6 +57,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jobhunt_core.config import settings
+from jobhunt_core.dedup_merge import live_loser_sql, relieve_dead_winners
 from jobhunt_core.harvest.runner import EXHAUSTIVE_SWEEPS
 from jobhunt_core.harvest.sink import RawListingSink
 
@@ -133,7 +141,8 @@ async def _close_disappeared_batch(
                 sa.text(
                     f"WITH cut AS ({_CUTOFF_BY_SOURCE}) "
                     "SELECT v.id FROM vacancies v "
-                    "WHERE v.archived_at IS NULL AND v.merged_into IS NULL "
+                    # Fusionadas incluidas: ver «FUSIONADAS» arriba.
+                    "WHERE v.archived_at IS NULL "
                     "  AND v.id IN ("
                     "    SELECT i.vacancy_id FROM source_listing_incarnations i "
                     "    JOIN source_listings sl ON sl.id = i.source_listing_id "
@@ -174,9 +183,11 @@ async def _close_disappeared_batch(
         await session.execute(
             sa.text(
                 "UPDATE vacancies v SET archived_at = now() "
-                "WHERE v.id = ANY(:ids) AND NOT EXISTS ("
+                "WHERE v.id = ANY(:ids) AND v.merged_into IS NULL "
+                "AND NOT EXISTS ("
                 "  SELECT 1 FROM source_listing_incarnations i "
-                "  WHERE i.vacancy_id = v.id AND i.ended_at IS NULL)"
+                "  WHERE i.vacancy_id = v.id AND i.ended_at IS NULL) "
+                f"AND NOT {live_loser_sql('v.id')}"
             ),
             {"ids": touched},
         )
@@ -188,7 +199,8 @@ async def _close_disappeared_batch(
 
 
 async def archive_sweep(session: AsyncSession) -> dict:
-    """Ejecuta las tres ramas. Devuelve conteos JSON-serializables (tarea)."""
+    """Ejecuta las tres ramas y el relevo de fusionadas. Confirma entre pasos y
+    devuelve conteos JSON-serializables (tarea)."""
     # Rama 0 primero: lo que cierra y archiva aquí ya no lo ven las otras dos.
     disappeared = await close_disappeared(session)
     grace_days = int(settings.CORE_ARCHIVE_GRACE_DAYS)
@@ -221,6 +233,7 @@ async def archive_sweep(session: AsyncSession) -> dict:
                 "  WHERE v.archived_at IS NULL AND v.merged_into IS NULL"
                 "    AND NOT a.tiene_activa"
                 "    AND a.ultimo_cierre < now() - make_interval(days => :grace)"
+                f"    AND NOT {live_loser_sql('v.id')}"
                 "  ORDER BY v.id FOR UPDATE OF v SKIP LOCKED"
                 ") "
                 "UPDATE vacancies v SET archived_at = now() "
@@ -237,7 +250,7 @@ async def archive_sweep(session: AsyncSession) -> dict:
                 f"WITH agg AS ({agg}) "
                 "SELECT v.id FROM vacancies v "
                 "JOIN agg a ON a.vacancy_id = v.id "
-                "WHERE v.archived_at IS NULL AND v.merged_into IS NULL "
+                "WHERE v.archived_at IS NULL "
                 "  AND a.tiene_activa "
                 "  AND a.ultimo_visto < now() - make_interval(days => :stale) "
                 # PF.3: con candidatura se conserva (archivar no borra, pero
@@ -257,6 +270,7 @@ async def archive_sweep(session: AsyncSession) -> dict:
         )
     ).all()
     stale_ids = [r.id for r in stale_rows]
+    stale = 0
     if stale_ids:
         # Cerrar la encarnación ANTES de archivar: invariante "archivada ⇒
         # sin encarnación activa". Una reaparición posterior abre vacante nueva.
@@ -267,16 +281,26 @@ async def archive_sweep(session: AsyncSession) -> dict:
             ),
             {"ids": stale_ids},
         )
-        await session.execute(
-            sa.text("UPDATE vacancies SET archived_at = now() WHERE id = ANY(:ids)"),
-            {"ids": stale_ids},
-        )
+        stale = (
+            await session.execute(
+                sa.text(
+                    "UPDATE vacancies v SET archived_at = now() "
+                    "WHERE v.id = ANY(:ids) AND v.merged_into IS NULL "
+                    f"AND NOT {live_loser_sql('v.id')}"
+                ),
+                {"ids": stale_ids},
+            )
+        ).rowcount
+    # Suelta los bloqueos de las ramas: el relevo toma antes el advisory lock.
+    await session.commit()
+    relieved = await relieve_dead_winners(session)
 
     result = {
         **disappeared,
         "archivadas_muertas": int(dead),
-        "archivadas_rancias": len(stale_ids),
+        "archivadas_rancias": int(stale),
+        "relevadas": relieved,
     }
-    if dead or stale_ids or disappeared["cerradas_desaparecidas"]:
+    if any(result.values()):
         logger.info("archive_sweep: %s", result)
     return result
