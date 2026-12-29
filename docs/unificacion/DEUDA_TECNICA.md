@@ -414,6 +414,41 @@ esencial, más lo que añade esta revisión:
 
 ### 3 · Núcleo — matching, datos y migraciones
 
+#### ~~R-58~~ · La cosecha se presenta como Chrome 131 en 21 fuentes
+
+> **CERRADO 2026-12-29 por decisión del propietario** — PR #128. Las fuentes que funcionan siguen presentándose igual y sólo cambiaría la que lo necesitara. Ninguna lo necesita: el nombre propio no evita los 403 de ZIS e ISB. No se cambió código, sólo los comentarios falsos.
+
+- **Qué:** `browser_headers.py` envía el `User-Agent` y las cabeceras `Sec-*` de
+  Chrome 131. Los comentarios que lo negaban se corrigieron el 2026-12-29.
+- **Cambiar de nombre NO evita el 403 de ZIS e ISB.** Medido el 2026-12-29 desde
+  el NAS, 6 peticiones por caso, alternadas y separadas 4 s:
+
+  | Portal | Como Chrome 131: respuestas 200 | Como `SwissJobHunter/1.0`: respuestas 200 |
+  |---|---|---|
+  | ZIS | 6 de 6 | 3 de 6 |
+  | ISB | 4 de 6 | 3 de 6 |
+
+  Los 403 son desafíos de Cloudflare que salen a ratos con las dos identidades.
+  La muestra no basta para decir cuál va mejor. Una primera versión de este
+  punto culpaba al disfraz a partir de una petición por caso: era falso.
+- **Qué se pierde si se apagan:** poco. ZIS está cubierta por
+  `swiss_schools_zis_schoolspring` y `swiss_schools_sgis`, e ISB por
+  `swiss_schools_sgis`; las dos completaron su barrido el 2026-12-28. Por eso se
+  aparcaron ZIS e ISB el 2026-12-16. Se reactivaron el 2026-12-29 y se apagan
+  solas tras tres bloqueos seguidos.
+- **El nombre honesto rompe ISP, que hoy funciona.** Medido el mismo día, 6
+  cosechas por caso, alternadas y separadas 5 s: `swiss_schools_isp` completa
+  6 de 6 como Chrome y 1 de 6 como `SwissJobHunter/1.0`; las otras cinco dan 429
+  con desafío de Cloudflare.
+- **Las otras 17 fuentes que funcionan lo aceptan:** todas completaron un barrido
+  entero con sus parámetros de producción, sin guardar nada y sin ningún bloqueo.
+  Es un solo barrido por fuente. Irishjobs no entra: envía el nombre por defecto
+  de httpx.
+- **No hagas:** añadir más señas de navegador ni reintentar para pasar el desafío.
+- **Jobgether queda fuera:** ver COTAS. Exige pedir permiso al portal.
+- **Se reabre si:** un portal que funciona empieza a rechazarnos y acepta el nombre
+  propio en varias cosechas alternadas. Las cabeceras viven en `browser_headers.py`.
+
 #### ~~R-15~~ · Unas 1.800 líneas sólo sirven a políticas de matching inactivas
 
 > **CERRADO 2026-12-29** — PR #125. Retiradas las híbridas RRF, el rerank y el cross-encoder con su materialización, `onnxruntime` y `train_cross_encoder`. `matching.py` baja de 2.747 a 1.392 líneas. Coseno idéntico por huella. Las filas de `scoring_policies` se conservan; declararlas o evaluarlas falla con «algoritmo de matching no soportado».

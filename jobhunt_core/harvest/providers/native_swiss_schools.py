@@ -444,9 +444,8 @@ def _ecolint_page(board: Board, page: int) -> str:
 
 BOARDS: tuple[Board, ...] = (
     # APARCADA el 2026-12-16: zis.ch responde con un desafío de Cloudflare y
-    # aquí no se evade. Su scope está DESHABILITADO en producción (no borrado);
-    # la cubren `swiss_schools_zis_schoolspring` y `swiss_schools_sgis`. Si el desafío
-    # desaparece, basta volver a habilitar el scope.
+    # aquí no se evade. Reactivada el 2026-12-29: el desafío sale a ratos y el
+    # scope se apaga solo tras tres bloqueos seguidos. La cubren `swiss_schools_zis_schoolspring` y `swiss_schools_sgis`.
     Board(
         source="swiss_schools_zis",
         school_id="zis_zurich",
@@ -458,7 +457,7 @@ BOARDS: tuple[Board, ...] = (
         parse=_zis,
     ),
     # APARCADA el 2026-12-16 por el mismo motivo (isbasel.ch, Cloudflare); la
-    # cubre `swiss_schools_sgis`. Scope DESHABILITADO, no borrado.
+    # cubre `swiss_schools_sgis`. Reactivada también el 2026-12-29.
     Board(
         source="swiss_schools_isb",
         school_id="isb_basel",

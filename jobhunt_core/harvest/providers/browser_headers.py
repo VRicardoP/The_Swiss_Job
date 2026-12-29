@@ -1,21 +1,17 @@
-"""Browser request headers preserved from the retiring producers.
+"""Shared request headers and page budget of the native producers.
 
-Copied values, not the module: the core never imports the BFF runtime. Two
-portals answer 403 to a plain client (jobgether.py:49-50 documents it), so
-dropping these at handover would turn a working source into a dead one.
-
-`scripts/test_search_handover_contract.py` pins the user agent and language to
-`backend/services/scraper_stealth.py`, so the two sides cannot drift apart.
+These headers present the harvest as Chrome 131, which it is not. Signing as
+`SwissJobHunter/1.0` was measured on 2026-12-29 (R-58 of DT-151): every other
+working source accepted it, but ISP's Workday answered 429 to 5 of 6 requests
+against 0 of 6 with these headers. The owner decided to keep
+them for the sources that work; do not add more browser traits to get past a block.
 
 Accept-Encoding is deliberately absent: httpx negotiates the codecs it can
-actually decompress. This is not evasion of a block — it is sending the same
-request the producer being retired already sends.
+actually decompress.
 """
 
 _CHROME_MAJOR = "131"
 
-# Named separately so the cross-repo contract test can compare them with the
-# retiring side's literals (scraper_stealth.DEFAULT_USER_AGENT / _ACCEPT_LANGUAGE).
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

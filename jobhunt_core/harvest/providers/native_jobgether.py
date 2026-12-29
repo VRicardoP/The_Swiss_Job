@@ -1,4 +1,4 @@
-"""Bounded Jobgether producer; no browser impersonation or retry of access blocks.
+"""Bounded Jobgether producer; it does not retry access blocks.
 
 The legacy identity removes the volatile ObjectId prefix but retains company,
 title and canonical slug. Retain that identity at handover and the REAL URL in
@@ -7,8 +7,8 @@ whole source was consumed: reaching the cap with more/unknown pages is partial.
 Live access returned 403 during preparation; this provider is not activated.
 
 APARCADO el 2026-12-16: `/astroapi/offer/search` responde con un desafío de
-Cloudflare y aquí no se evade. Su scope está DESHABILITADO en producción, no
-borrado. Alternativa medida ese día y NO implementada: la API pública
+Cloudflare y aquí no se evade. Su scope se reactivó el 2026-12-29 y se apaga
+solo tras tres bloqueos seguidos. Alternativa medida ese día y NO implementada: la API pública
 `/astroapi/ai/jobs.json` (permitida en robots.txt) se declara «for AI
 agents/assistants answering user job-search queries», que no es una cosecha
 programada; hace falta el permiso de Jobgether antes de usarla.
