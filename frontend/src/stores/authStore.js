@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { vaciarEstadoDeSesion } from "../config/sessionTeardown";
 
 const TOKEN_KEY = "swissjob_token";
 const REFRESH_KEY = "swissjob_refresh_token";
@@ -25,7 +26,19 @@ function leerToken(clave) {
   return esToken(valor) ? valor : null;
 }
 
-const useAuthStore = create((set) => ({
+// Cuenta a la que pertenece un access token (su `sub`, sin verificar la firma:
+// sólo se compara). Un token ilegible cuenta como cuenta propia, y así cambiar
+// a él se trata como cambio de cuenta.
+function cuentaDe(token) {
+  try {
+    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(payload)).sub ?? token;
+  } catch {
+    return token;
+  }
+}
+
+const useAuthStore = create((set, get) => ({
   token: leerToken(TOKEN_KEY),
   refreshToken: leerToken(REFRESH_KEY),
   user: null,
@@ -48,10 +61,17 @@ const useAuthStore = create((set) => ({
   sincronizarDesdeAlmacen() {
     const s = almacen();
     if (!s) return;
-    set({
-      token: leerToken(TOKEN_KEY),
-      refreshToken: leerToken(REFRESH_KEY),
-    });
+    const token = leerToken(TOKEN_KEY);
+    const refreshToken = leerToken(REFRESH_KEY);
+    // R-28: si en la otra pestaña salió o entró OTRA cuenta, lo cacheado es de
+    // la anterior. Una rotación de la misma cuenta no vacía nada: ocurre cada
+    // pocos minutos y descargaría la pantalla que el usuario está mirando.
+    if (cuentaDe(token) !== cuentaDe(get().token)) {
+      vaciarEstadoDeSesion();
+      set({ token, refreshToken, user: null });
+      return;
+    }
+    set({ token, refreshToken });
   },
 
   setAuth(token, refreshToken, user = null) {
@@ -74,6 +94,9 @@ const useAuthStore = create((set) => ({
   logout() {
     almacen()?.removeItem(TOKEN_KEY);
     almacen()?.removeItem(REFRESH_KEY);
+    // A-28/R-28: aquí y no en cada llamador, para que ningún camino de cierre
+    // deje dentro la caché de la cuenta que sale.
+    vaciarEstadoDeSesion();
     set({ token: null, refreshToken: null, user: null, hydrated: true });
   },
 }));

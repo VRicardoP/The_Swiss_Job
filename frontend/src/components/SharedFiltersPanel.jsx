@@ -30,7 +30,7 @@ export default function SharedFiltersPanel() {
 
   function remove(pattern) {
     // Quitar un filtro devuelve lo que retiró y aún no se ha purgado.
-    declare.mutate(filters.map((f) => f.pattern).filter((p) => p !== pattern));
+    declare.mutate((current) => current.filter((p) => p !== pattern));
   }
 
   return (

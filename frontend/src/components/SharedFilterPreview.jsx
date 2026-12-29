@@ -34,7 +34,7 @@ export default function SharedFilterPreview({ pattern, onDone, onCancel }) {
   const data = preview.data;
 
   function confirm() {
-    declare.mutate([...current.map((f) => f.pattern), trimmed], {
+    declare.mutate((patterns) => [...new Set([...patterns, trimmed])], {
       onSuccess: () => onDone?.(),
     });
   }
@@ -80,6 +80,12 @@ export default function SharedFilterPreview({ pattern, onDone, onCancel }) {
       {preview.isError && (
         <p role="alert" className="text-sm text-error">
           Preview failed: {preview.error?.message}
+        </p>
+      )}
+
+      {filtersQuery.isError && (
+        <p role="alert" className="text-sm text-error">
+          Could not load the current shared filters: {filtersQuery.error?.message}
         </p>
       )}
 
@@ -143,7 +149,7 @@ export default function SharedFilterPreview({ pattern, onDone, onCancel }) {
           variant="primary"
           size="sm"
           leftIcon={<Check className="h-3.5 w-3.5" />}
-          disabled={tooShort || exists || !data || filtersQuery.isLoading}
+          disabled={tooShort || exists || !data || !filtersQuery.isSuccess}
           loading={declare.isPending}
           onClick={confirm}
         >

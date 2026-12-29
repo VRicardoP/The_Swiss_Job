@@ -11,7 +11,9 @@ const DEFAULT_ALLOWED_TAGS = [
   "a", "span", "div",
 ];
 
-const DEFAULT_ALLOWED_ATTR = ["href", "title", "target", "rel", "class"];
+// Sin `class`: con Tailwind, `fixed inset-0 z-50` en una oferta ajena tapa la
+// pantalla (R-29). Quien sanea marcado propio la pide con `allowedAttr`.
+const DEFAULT_ALLOWED_ATTR = ["href", "title", "target", "rel"];
 
 // A20-18: el comentario prometía «forzar rel=noopener» y no había código que
 // lo hiciera. Un enlace con target=_blank sin rel deja `window.opener` al
