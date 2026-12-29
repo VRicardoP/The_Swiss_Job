@@ -903,98 +903,6 @@ def test_matching_task_end_to_end_and_not_found(db):
     assert r2.result["status"] == "not_found"  # permanente, sin retry
 
 
-def test_hybrid_policy_recovers_lexical_candidate_outside_ann_top_k(db):
-    """El híbrido recupera una oferta explícita que el top-K ANN deja fuera."""
-    factory, created = db
-    pid, mid, cosine_id, vacs = _setup(
-        factory,
-        created,
-        ["warehouse accountant", "kubernetes platform engineer"],
-        profile_content={
-            "title": "kubernetes engineer",
-            "skills": ["kubernetes"],
-        },
-    )
-
-    async def configure():
-        async with factory() as s:
-            hybrid_id = await matching.ensure_policy(
-                s,
-                matching.HYBRID_POLICY_NAME,
-                matching.HYBRID_POLICY_VERSION,
-                weights=matching.HYBRID_POLICY_WEIGHTS,
-            )
-            created["policies"].append(hybrid_id)
-            # La valla de canonicidad (P1-C) solo deja mover el feed a la
-            # política canónica: para que el híbrido lo mueva, el coseno del
-            # _setup deja de estar activo. Desde el contrato 2026-09-04 una
-            # política no canónica con move_current se DESCARTA entera, así
-            # que el eval de coseno de abajo va en SOMBRA explícita.
-            await matching.ensure_policy(s, "cosine", "v1", active=False)
-            profile_vec = [1.0, 0.0] + [0.0] * (embeddings.EMBED_DIM - 2)
-            lexical_vec = [0.0, 1.0] + [0.0] * (embeddings.EMBED_DIM - 2)
-            await s.execute(
-                sa.text(
-                    "UPDATE profile_embeddings SET vector = CAST(:v AS vector) "
-                    "WHERE profile_id = :p AND model_id = :m"
-                ),
-                {"v": str(profile_vec), "p": pid, "m": mid},
-            )
-            hashes = {
-                row.title: row.text_hash
-                for row in (
-                    await s.execute(
-                        sa.text(
-                            "SELECT content->>\047title\047 AS title, text_hash "
-                            "FROM offer_revisions WHERE vacancy_id = ANY(:ids)"
-                        ),
-                        {"ids": list(vacs.values())},
-                    )
-                ).all()
-            }
-            for title, vector in (
-                ("warehouse accountant", profile_vec),
-                ("kubernetes platform engineer", lexical_vec),
-            ):
-                await s.execute(
-                    sa.text(
-                        "UPDATE offer_embeddings SET vector = CAST(:v AS vector) "
-                        "WHERE text_hash = :h AND model_id = :m"
-                    ),
-                    {"v": str(vector), "h": hashes[title], "m": mid},
-                )
-            await s.commit()
-            return hybrid_id
-
-    hybrid_id = asyncio.run(configure())
-    assert (
-        _evaluate(factory, pid, mid, cosine_id, limit=1, move=False)["evaluated"] == 1
-    )
-    cosine_vacancy = _rows(
-        factory,
-        "SELECT vacancy_id FROM match_evaluations "
-        "WHERE profile_id = :p AND scoring_policy_id = :sp",
-        p=pid,
-        sp=cosine_id,
-    )[0].vacancy_id
-    assert cosine_vacancy == vacs["warehouse accountant"]
-
-    # Una RELATIVA ya no puede mover el feed (valla pair_absolute, Fase 1
-    # cierre definitivo): el rescate léxico se afirma sobre el cálculo directo.
-    assert (
-        _evaluate(factory, pid, mid, hybrid_id, limit=1, move=False)["evaluated"] == 1
-    )
-
-    async def calculo():
-        async with factory() as s:
-            return await matching.compute_policy_feed(s, pid, mid, hybrid_id, limit=1)
-
-    filas = asyncio.run(calculo())["rows"]
-    assert filas[0]["vacancy_id"] == vacs["kubernetes platform engineer"]
-    assert filas[0]["score_parts"]["algorithm"] == "hybrid_rrf_v1"
-    assert filas[0]["score_parts"]["lexical_rank"] == 1
-
-
 def test_policy_version_rejects_different_weights(db):
     """Una versión publicada no puede cambiar de algoritmo silenciosamente."""
     factory, created = db
@@ -1014,111 +922,27 @@ def test_policy_version_rejects_different_weights(db):
     asyncio.run(conflict())
 
 
-def test_v4_reproduce_exactamente_a_v3_y_su_receta_es_reconstruible(db):
-    """P1-A (revisión externa 2026-09-02): v2 y v3 persisten el MISMO JSON
-    ({"algorithm": "hybrid_rrf_v2"}) — el peso 0.25 solo existía en el binario
-    y la diferencia 1.15→0.25 no era reconstruible desde datos. v4 lleva la
-    receta completa en la fila, el evaluador la valida y deriva de ella el
-    comportamiento, y con el mismo peso produce EXACTAMENTE el mismo orden y
-    las mismas puntuaciones que v3."""
-    factory, created = db
-    pid, mid, _, vacs = _setup(
-        factory,
-        created,
-        [
-            "python backend developer",
-            "senior python engineer",
-            "data engineer python sql",
-            "warehouse operative",
-            "kubernetes platform engineer",
-            "frontend react developer",
-        ],
-        profile_content={"title": "python developer", "skills": ["python", "sql"]},
-    )
-    # El defecto documentado: la fila de v2/v3 no contiene el peso…
-    assert "lexical_weight" not in matching.HYBRID2_POLICY_WEIGHTS
-    # …y la de v4 sí: receta completa, reconstruible desde datos.
-    assert matching.HYBRID4_POLICY_WEIGHTS == {
-        "algorithm": "hybrid_rrf",
-        "lexical_query": "v2",
-        "lexical_weight": 0.25,
-        "rrf_k": 60,
-    }
-
-    async def policies():
-        async with factory() as s:
-            v3 = await matching.ensure_policy(
-                s,
-                matching.HYBRID_POLICY_NAME,
-                "v3",
-                weights=matching.HYBRID2_POLICY_WEIGHTS,
-            )
-            v4 = await matching.ensure_policy(
-                s,
-                matching.HYBRID_POLICY_NAME,
-                matching.HYBRID4_POLICY_VERSION,
-                weights=matching.HYBRID4_POLICY_WEIGHTS,
-            )
-            created["policies"] += [v3, v4]
-            await s.commit()
-            return v3, v4
-
-    v3_id, v4_id = asyncio.run(policies())
-    n3 = _evaluate(factory, pid, mid, v3_id, move=False)["evaluated"]
-    n4 = _evaluate(factory, pid, mid, v4_id, move=False)["evaluated"]
-    assert n3 == n4 > 0
-
-    def ranking(spid):
-        return _rows(
-            factory,
-            "SELECT vacancy_id, score_final, scores FROM match_evaluations "
-            "WHERE profile_id = :p AND scoring_policy_id = :sp "
-            "ORDER BY score_final DESC, vacancy_id",
-            p=pid,
-            sp=spid,
-        )
-
-    r3, r4 = ranking(v3_id), ranking(v4_id)
-    assert [(r.vacancy_id, r.score_final) for r in r3] == [
-        (r.vacancy_id, r.score_final) for r in r4
-    ]
-    # v4 deja constancia de su receta en CADA fila; v3 no puede (ese es el bug).
-    assert all(r.scores.get("recipe") == matching.HYBRID4_POLICY_WEIGHTS for r in r4)
-    assert all("recipe" not in r.scores for r in r3)
-
-
-def test_una_receta_no_soportada_no_evalua_nada(db):
-    """Una fila hybrid_rrf cuya receta el binario no implementa (aquí un rrf_k
-    distinto) es un error nombrable ANTES de evaluar, no una evaluación bajo
-    régimen mezclado como la del feed_n=2380."""
+def test_un_algoritmo_retirado_no_evalua_nada(db):
+    """Las filas de las políticas retiradas (R-15) siguen en la base. Evaluar una
+    es un error nombrable ANTES de escribir nada, nunca un respaldo a coseno."""
     factory, created = db
     pid, mid, _, _ = _setup(factory, created, ["python developer"])
 
     async def go():
         async with factory() as s:
-            mala = dict(matching.HYBRID4_POLICY_WEIGHTS, rrf_k=61)
             polid = await matching.ensure_policy(
-                s, matching.HYBRID_POLICY_NAME, "v99", weights=mala
+                s, "hybrid-rrf", "v4", weights={"algorithm": "hybrid_rrf"}, active=False
             )
             created["policies"].append(polid)
             await s.commit()
-        with pytest.raises(ValueError, match="rrf_k"):
-            await matching.evaluate_profile(
-                factory, pid, mid, polid, move_current=False
-            )
-        async with factory() as s:
-            n = (
-                await s.execute(
-                    sa.text(
-                        "SELECT count(*) FROM match_evaluations "
-                        "WHERE scoring_policy_id = :sp"
-                    ),
-                    {"sp": polid},
+        for move in (True, False):
+            with pytest.raises(ValueError, match="no soportado: hybrid_rrf"):
+                await matching.evaluate_profile(
+                    factory, pid, mid, polid, move_current=move
                 )
-            ).scalar_one()
-            assert n == 0
 
     asyncio.run(go())
+    assert _rows(factory, "SELECT count(*) AS n FROM match_evaluations")[0].n == 0
 
 
 def test_un_worker_pre_flip_no_puede_restaurar_el_feed_antiguo(db):
@@ -1139,7 +963,7 @@ def test_un_worker_pre_flip_no_puede_restaurar_el_feed_antiguo(db):
     assert _evaluate(factory, pid, mid, cosine_id)["moved_current"] is True
 
     # Operador: alta de la candidata ABSOLUTA y flip atómico al conjunto
-    # exacto {candidata} (una relativa ya no puede ser canónica).
+    # exacto {candidata}.
     async def promote():
         async with factory() as s:
             cand = await matching.ensure_policy(
@@ -1193,13 +1017,10 @@ def test_declarar_un_conjunto_activo_invalido_aborta(db):
 
 
 def test_el_redeploy_no_cambia_la_canonicidad(db):
-    """P1-D (revisión externa 2026-09-02): el runbook del NAS desactivaba
-    coseno y reactivaba hybrid-rrf/v1 (0.098/0.000 medidos) en cada
-    despliegue — doble autoridad sobre la canonicidad. El bootstrap asegura
-    FILAS del catálogo sin tocar la activación; solo declare_active_policies
-    la mueve. Redeploy pre-promoción preserva {cosine, v4-sombra};
-    post-promoción, {v4}; tras rollback, {cosine}; y NINGÚN redeploy puede
-    reactivar v1/v2/v3."""
+    """P1-D (revisión externa 2026-09-02): el runbook del NAS cambiaba la
+    política activa en cada despliegue — doble autoridad sobre la canonicidad. El
+    bootstrap asegura FILAS del catálogo sin tocar la activación; solo
+    declare_active_policies la mueve, y nunca hacia un algoritmo retirado."""
     factory, created = db
 
     async def go():
@@ -1207,36 +1028,35 @@ def test_el_redeploy_no_cambia_la_canonicidad(db):
             ids = await matching.bootstrap_policy_catalog(s)
             created["policies"] += list(ids.values())
             cos = ids[("cosine-baseline", "v1")]
-            v4 = ids[(matching.HYBRID_POLICY_NAME, matching.HYBRID4_POLICY_VERSION)]
-            legacy = {
-                str(ids[(matching.HYBRID_POLICY_NAME, v)]) for v in ("v1", "v2", "v3")
-            }
+            shadow = await matching.ensure_policy(
+                s, "cosine-nueva", "v1", weights={"algorithm": "cosine"}, active=False
+            )
+            retired = await matching.ensure_policy(
+                s, "hybrid-rrf", "v4", weights={"algorithm": "hybrid_rrf"}, active=False
+            )
+            created["policies"] += [shadow, retired]
 
             async def activas():
                 return {
                     str(r[0])
                     for r in (
                         await s.execute(
-                            sa.text(
-                                "SELECT id FROM scoring_policies WHERE active "
-                                "AND id = ANY(CAST(:c AS uuid[]))"
-                            ),
-                            {"c": [str(x) for x in ids.values()]},
+                            sa.text("SELECT id FROM scoring_policies WHERE active")
                         )
                     ).all()
                 }
 
-            # Estados operativos LEGALES (canónica absoluta); el redeploy
-            # (bootstrap) preserva cada uno. {v4} en solitario ya no es un
-            # estado legal: la valla pair_absolute lo rechaza.
-            for conjunto in ([cos, v4], [cos]):
+            for conjunto in ([cos, shadow], [shadow], [cos]):
                 await matching.declare_active_policies(s, conjunto)
                 await matching.bootstrap_policy_catalog(s)  # ← redeploy
                 assert await activas() == {str(x) for x in conjunto}
-                assert not (await activas()) & legacy
-            with pytest.raises(ValueError, match="RELATIVO"):
-                await matching.declare_active_policies(s, [v4])
-            await s.rollback()
+            await s.commit()
+            # Ni sola ni en sombra: haría fallar cada ciclo de matching.
+            for conjunto in ([retired], [cos, retired]):
+                with pytest.raises(ValueError, match="no soportado"):
+                    await matching.declare_active_policies(s, conjunto)
+                await s.rollback()
+            assert await activas() == {str(cos)}
 
     asyncio.run(go())
 
@@ -1426,145 +1246,3 @@ def test_exclusiones_del_perfil_se_aplican_en_la_recuperacion(db):
     asyncio.run(limpiar())
     asyncio.run(excluir("tag_contains", "t-parcial"))
     assert len(asyncio.run(calcular())) == 3
-
-
-# --------------------------------------------------------------------------
-# Tarea 2.1 (R1, plan de eficiencia 2026-11-26): el respaldo exacto del híbrido
-# se decide con el tamaño del brazo ANN (`ann_rows`), no contando
-# `semantic_rank` en el corte fusionado.
-# --------------------------------------------------------------------------
-_LEXICAL_TITLES = [
-    "kubernetes platform engineer",
-    "kubernetes devops engineer",
-    "kubernetes sre engineer",
-]
-_SEMANTIC_TITLES = ["warehouse accountant", "retail cashier", "farm hand"]
-
-
-def _hybrid_corpus_with_lexical_only_on_top(factory, created):
-    """Seis ofertas, top-K = 3. Las tres más cercanas al perfil no casan con su
-    consulta léxica y las tres que casan están lejos: el ANN trae 3 (lleno) y
-    el corte fusionado se lo quedan las solo-léxicas, que puntúan más en RRF
-    (1,15/61 frente a 1/61). Devuelve (pid, mid, hybrid_id)."""
-    pid, mid, _cosine_id, vacs = _setup(
-        factory,
-        created,
-        _LEXICAL_TITLES + _SEMANTIC_TITLES,
-        profile_content={"title": "kubernetes engineer", "skills": ["kubernetes"]},
-    )
-
-    async def configure():
-        async with factory() as s:
-            hybrid_id = await matching.ensure_policy(
-                s,
-                matching.HYBRID_POLICY_NAME,
-                matching.HYBRID_POLICY_VERSION,
-                weights=matching.HYBRID_POLICY_WEIGHTS,
-            )
-            created["policies"].append(hybrid_id)
-            near = [1.0, 0.0] + [0.0] * (embeddings.EMBED_DIM - 2)
-            far = [0.0, 1.0] + [0.0] * (embeddings.EMBED_DIM - 2)
-            await s.execute(
-                sa.text(
-                    "UPDATE profile_embeddings SET vector = CAST(:v AS vector) "
-                    "WHERE profile_id = :p AND model_id = :m"
-                ),
-                {"v": str(near), "p": pid, "m": mid},
-            )
-            vectors = [(t, far) for t in _LEXICAL_TITLES]
-            vectors += [(t, near) for t in _SEMANTIC_TITLES]
-            for title, vector in vectors:
-                await s.execute(
-                    sa.text(
-                        "UPDATE offer_embeddings oe SET vector = CAST(:v AS vector) "
-                        "FROM offer_revisions o "
-                        "WHERE o.vacancy_id = :vid AND oe.text_hash = o.text_hash "
-                        "AND oe.model_id = :m"
-                    ),
-                    {"v": str(vector), "vid": vacs[title], "m": mid},
-                )
-            await s.commit()
-            return hybrid_id
-
-    return pid, mid, asyncio.run(configure())
-
-
-@pytest.fixture()
-def exact_fallbacks(db):
-    """Cuenta las ejecuciones REALES del respaldo exacto (su SET LOCAL)."""
-    from sqlalchemy import event
-
-    factory, _created = db
-    engine = factory.kw["bind"]
-    counter = {"n": 0}
-
-    def count(conn, cursor, statement, parameters, context, executemany):
-        if "enable_indexscan = off" in statement:
-            counter["n"] += 1
-
-    event.listen(engine.sync_engine, "before_cursor_execute", count)
-    yield counter
-    event.remove(engine.sync_engine, "before_cursor_execute", count)
-
-
-def _hybrid_feed(factory, pid, mid, hybrid_id, limit=3):
-    async def go():
-        async with factory() as s:
-            return await matching.compute_policy_feed(
-                s, pid, mid, hybrid_id, limit=limit
-            )
-
-    return asyncio.run(go())["rows"]
-
-
-def test_full_semantic_arm_skips_exact_fallback_despite_lexical_only_rows(
-    db, exact_fallbacks
-):
-    factory, created = db
-    pid, mid, hybrid_id = _hybrid_corpus_with_lexical_only_on_top(factory, created)
-
-    rows = _hybrid_feed(factory, pid, mid, hybrid_id)
-
-    # Premisa: el corte lo ocupan solo-léxicas, que es lo que engañaba al
-    # recuento por `semantic_rank`.
-    assert [r["score_parts"]["semantic_rank"] for r in rows] == [None] * 3
-    assert exact_fallbacks["n"] == 0
-
-
-def test_short_semantic_arm_runs_exact_fallback_and_logs_it(
-    db, exact_fallbacks, monkeypatch, caplog
-):
-    factory, created = db
-    pid, mid, hybrid_id = _hybrid_corpus_with_lexical_only_on_top(factory, created)
-    # El brazo ANN se queda corto DE VERDAD (como un scan HNSW acotado que se
-    # inanió): una sola fila frente a un objetivo de 3. El léxico sigue
-    # llenando la unión, así que solo la suficiencia por brazo lo detecta.
-    starved = matching.HYBRID_CANDIDATES_SQL.replace(
-        "    LIMIT :k\n), lexical", "    LIMIT 1\n), lexical"
-    )
-    assert starved != matching.HYBRID_CANDIDATES_SQL
-    monkeypatch.setattr(matching, "HYBRID_CANDIDATES_SQL", starved)
-
-    with caplog.at_level("WARNING", logger="jobhunt_core.matching"):
-        rows = _hybrid_feed(factory, pid, mid, hybrid_id)
-
-    assert len(rows) == 3
-    assert exact_fallbacks["n"] == 1
-    messages = [r.getMessage() for r in caplog.records]
-    warnings = [m for m in messages if "respaldo" in m]
-    assert warnings == [
-        f"matching: respaldo exacto profile={pid} rows=3 ann_rows=1 target=3"
-    ]
-
-
-def test_skipping_the_fallback_returns_the_same_candidates(db, monkeypatch):
-    factory, created = db
-    pid, mid, hybrid_id = _hybrid_corpus_with_lexical_only_on_top(factory, created)
-
-    without_fallback = _hybrid_feed(factory, pid, mid, hybrid_id)
-    # El comportamiento anterior: el respaldo exacto se ejecutaba siempre.
-    monkeypatch.setattr(matching, "_semantic_arm_filled", lambda *_a: False)
-    with_fallback = _hybrid_feed(factory, pid, mid, hybrid_id)
-
-    assert without_fallback == with_fallback
-    assert len(without_fallback) == 3

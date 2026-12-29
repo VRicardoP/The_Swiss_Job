@@ -1,8 +1,6 @@
-"""Regresiones permanentes de invalidación, publicación y presupuesto."""
+"""Regresiones permanentes de invalidación y publicación."""
 
 import asyncio
-import time
-from types import SimpleNamespace
 
 import sqlalchemy as sa
 
@@ -71,50 +69,3 @@ def test_exclusion_change_during_preparation_must_fence_publication(db, monkeypa
         )
 
     asyncio.run(check())
-
-
-def test_first_cold_batch_must_respect_budget(monkeypatch):
-    clock = [0.0]
-    scored = []
-    items = list(range(64))
-
-    class Session:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def execute(self, *args, **kwargs):
-            return SimpleNamespace(scalar_one=lambda: "consumer")
-
-        async def commit(self):
-            pass
-
-    async def prepare(*args, **kwargs):
-        clock[0] += 135.0
-        remaining = [i for i in items if i not in scored]
-        return {
-            "status": "ok_prep",
-            "profile_revision_id": "rev",
-            "prep": {"misses": remaining, "documentos": remaining},
-        }
-
-    def infer(prep):
-        clock[0] += 28.0 * len(prep["misses"])
-        return {i: i for i in prep["misses"]}
-
-    async def persist(s, p, rows, *args):
-        scored.extend(rows)
-
-    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(matching, "compute_policy_feed", prepare)
-    monkeypatch.setattr(matching, "_ce_score_misses", infer)
-    monkeypatch.setattr(matching, "_ce_assemble", lambda prep, fresh: list(fresh))
-    monkeypatch.setattr(matching, "_persist_eval_rows", persist)
-    result = asyncio.run(
-        matching.materialize_misses(Session, "p", "m", "pol", budget_seconds=1200)
-    )
-    assert clock[0] <= 1200, (
-        f"Primera tanda fría: {clock[0]} segundos simulados, resultado={result}"
-    )

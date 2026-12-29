@@ -220,11 +220,6 @@ jobs:
       - name: Bootstrap del rol y migraciones (lo que hace core-migrate al arrancar)
         run: python -m jobhunt_core.migrate
       - run: python -m pytest jobhunt_core/tests -q
-      # DT-148 B5: el test de `train_cross_encoder` salió con la herramienta a
-      # `tools/core/tests`. Va en invocación APARTE porque su conftest pone
-      # `tools/core` en sys.path. El de `dev_eval` se quedó en la suite de
-      # arriba: dos tests del núcleo construyen sobre sus helpers.
-      - run: python -m pytest tools/core/tests -q
 
   compose-config:
     # Los composes de despliegue (prod/qnap/rehearsal) no se validaban

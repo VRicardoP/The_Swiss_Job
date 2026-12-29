@@ -55,10 +55,6 @@ celery_app.conf.update(
         "jobhunt.matching.*": {"queue": "core.matching"},
         "jobhunt.searches.*": {"queue": "core.notifications"},
         "jobhunt.searches.run_due": {"queue": "core.notifications"},
-        # P7-b: entrada por nombre EXACTO además del comodín — va en el beat
-        # y el invariante «todo lo del beat rutea a core.*» se verifica por
-        # nombre (mismo patrón que dispatch_outbox).
-        "jobhunt.matching.materialize_all": {"queue": "core.matching"},
         "jobhunt.notifications.*": {"queue": "core.notifications"},
         # Despacho del outbox (A-10): cola general del core. La entrada
         # EXPLÍCITA de dispatch_outbox existe porque la tarea va en el beat
@@ -188,8 +184,7 @@ celery_app.conf.update(
             "schedule": crontab(hour=0, minute=30),
         },
         # #105: purga física de archivadas, DESPUÉS del archive-sweep (05:35)
-        # para recoger lo que acaba de archivarse y ANTES de la materialización
-        # (06:15) para no puntuar lo que se va a borrar. En `dry_run` (por
+        # para recoger lo que acaba de archivarse. En `dry_run` (por
         # defecto) sólo cuenta. Ver jobhunt_core/vacancy_purge.py.
         "maintenance-purge-vacancies": {
             "task": "jobhunt.maintenance.purge_vacancies",
@@ -202,15 +197,6 @@ celery_app.conf.update(
         "maintenance-purge-retention": {
             "task": "jobhunt.maintenance.purge_retention",
             "schedule": crontab(hour=6, minute=40),
-        },
-        # P7-b: materialización incremental por watermark de las políticas CE
-        # ACTIVAS (post-promoción; sin CE activas es no-op). A las 06:15 —
-        # tras el archive-sweep (05:35) para no puntuar ofertas a punto de
-        # retirarse, y con el presupuesto (≤60 min) terminando antes de la
-        # purga sin conflicto (la purga no toca evaluaciones vigentes).
-        "matching-materialize-ce": {
-            "task": "jobhunt.matching.materialize_all",
-            "schedule": crontab(hour=6, minute=15),
         },
     },
 )
@@ -229,7 +215,6 @@ celery_app.conf.include = [
     "jobhunt_core.tasks.harvest",
     "jobhunt_core.tasks.embedding",
     "jobhunt_core.tasks.matching",
-    "jobhunt_core.tasks.materialize",
     "jobhunt_core.tasks.delivery",
     "jobhunt_core.tasks.searches",
     "jobhunt_core.tasks.idempotency",

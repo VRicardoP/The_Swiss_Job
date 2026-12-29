@@ -11,16 +11,13 @@
 - Feed (DoD): evaluación VIGENTE (current_eval_id) + no-dismissed + vacante
   ACTIVA, keyset por (score_final DESC, vacancy_id ASC).
 - score_final en Fase A: similitud coseno (pgvector `<=>`, HNSW del modelo)
-  escalada a 0..100 con 2 decimales (NUMERIC(6,2) del contrato). El
-  multi-factor/rerank es POLÍTICA VERSIONADA de Fase B (`weights` JSONB
-  reservado en scoring_policies).
+  escalada a 0..100 con 2 decimales (NUMERIC(6,2) del contrato). Otra forma de
+  puntuar sería otra POLÍTICA VERSIONADA (`weights` en scoring_policies).
 """
 
 import hashlib
 import json
 import logging
-import math
-import re
 import uuid
 
 import sqlalchemy as sa
@@ -59,1017 +56,6 @@ CANDIDATES_SQL = (
     "ORDER BY oe.vector <=> CAST(:vec AS vector) "
     "LIMIT :k"
 )
-
-
-HYBRID_POLICY_NAME = "hybrid-rrf"
-HYBRID_POLICY_VERSION = "v1"
-HYBRID_POLICY_WEIGHTS = {"algorithm": "hybrid_rrf_v1"}
-# v2 (2026-09-02): misma fusión RRF, DISTINTA construcción de la consulta
-# léxica. v1 tomaba «los primeros 32 tokens únicos de title+skills», así que el
-# orden accidental del JSON decidía qué señales entraban: el CV de la persona 1
-# acaba en 'ipgce' y expulsa 'teacher', y toda oferta docente sin descripción
-# pierde su única señal léxica. v2 selecciona POR PESO (título y skills siempre;
-# después términos de rol REPETIDOS del cv_text) y con orden interno
-# determinista, no el de serialización. v1 no se toca: otra versión, otra fila.
-HYBRID2_POLICY_VERSION = "v2"
-HYBRID2_POLICY_WEIGHTS = {"algorithm": "hybrid_rrf_v2"}
-# Peso léxico de v2, PROPIO — el 1.15 de arriba es de v1 y no se toca. El valor
-# sale de la comparación predeclarada A/B sobre las evaluaciones persistidas
-# (2026-09-02): con 1.15 y la consulta ancha de v2, una oferta mediocre en los
-# DOS brazos (sr=30+lr=20) sumaba más RRF que un sr=1 sin señal léxica, y la
-# marea de dobles-brazo expulsaba del top-10 un orden semántico casi perfecto
-# (nDCG dev 0.0). Con 0.25 el léxico RESCATA cobertura (los 4 relevantes-2
-# siguen dentro del feed) sin mandar en el orden: nDCG dev 0.557/0.617. Fue la
-# alternativa ganadora frente a «semántico primero, léxico anexado» (0.545/0.617).
-_RRF_K = 60
-HYBRID2_LEXICAL_WEIGHT = 0.25
-# v4 (P1-A de la revisión externa 2026-09-02): la RECETA COMPLETA vive en la
-# fila de la política, no en el binario. v2 y v3 compartían el mismo JSON
-# persistido ({"algorithm": "hybrid_rrf_v2"}) y el peso 0.25 solo existía como
-# constante: una fila v2 histórica se ejecutaría hoy con 0.25 aunque nació con
-# 1.15, y v2/v3 eran indistinguibles por sus datos — la misma mezcla de
-# regímenes que produjo el feed_n=2380. El evaluador VALIDA la receta contra la
-# implementación (rrf_k y versión de consulta soportados) y DERIVA de ella el
-# peso léxico; una receta incompleta o no soportada no evalúa nada.
-HYBRID4_POLICY_VERSION = "v4"
-HYBRID4_POLICY_WEIGHTS = {
-    "algorithm": "hybrid_rrf",
-    "lexical_query": "v2",
-    "lexical_weight": HYBRID2_LEXICAL_WEIGHT,
-    "rrf_k": _RRF_K,
-}
-_LEXICAL_WEIGHT = 1.15
-
-# Unión de recuperación semántica y léxica. Ambas ramas recorren exactamente
-# el corpus elegible del modelo; la búsqueda léxica no adelanta ofertas que
-# aún no tienen embedding. RRF evita comparar escalas incompatibles y el peso
-# léxico, apenas superior, desempata a favor de coincidencias explícitas de
-# título/skills cuando solo una rama recupera la oferta.
-# `ann_rows` es el tamaño REAL del brazo semántico: una ventana se evalúa antes
-# del LIMIT final, así que cuenta las filas de `ann` y no las del corte
-# fusionado, donde las solo-léxicas ocupan plazas (tarea 2.1, R1).
-HYBRID_CANDIDATES_SQL = f"""
-WITH ann AS MATERIALIZED (
-    SELECT v.id AS vacancy_id,
-           v.current_offer_revision_id AS offer_revision_id,
-           1 - (oe.vector <=> CAST(:vec AS vector)) AS sim,
-           row_number() OVER (
-               ORDER BY oe.vector <=> CAST(:vec AS vector)
-           ) AS semantic_rank
-    FROM vacancies v
-    JOIN offer_revisions orv ON orv.id = v.current_offer_revision_id
-    JOIN offer_embeddings oe
-      ON oe.text_hash = orv.text_hash AND oe.model_id = :mid
-    WHERE v.archived_at IS NULL AND v.merged_into IS NULL
-    ORDER BY oe.vector <=> CAST(:vec AS vector)
-    LIMIT :k
-), lexical AS MATERIALIZED (
-    SELECT v.id AS vacancy_id,
-           v.current_offer_revision_id AS offer_revision_id,
-           ts_rank_cd(orv.search_document, q.query, 32) AS lexical_score,
-           row_number() OVER (
-               ORDER BY ts_rank_cd(orv.search_document, q.query, 32) DESC,
-                        v.id
-           ) AS lexical_rank
-    FROM vacancies v
-    JOIN offer_revisions orv ON orv.id = v.current_offer_revision_id
-    JOIN offer_embeddings oe
-      ON oe.text_hash = orv.text_hash AND oe.model_id = :mid
-    CROSS JOIN websearch_to_tsquery('simple', :lex_query) AS q(query)
-    WHERE v.archived_at IS NULL AND v.merged_into IS NULL
-      AND orv.search_document @@ q.query
-    ORDER BY lexical_score DESC, v.id
-    LIMIT :k
-)
-SELECT COALESCE(a.vacancy_id, l.vacancy_id) AS vacancy_id,
-       COALESCE(a.offer_revision_id, l.offer_revision_id) AS offer_revision_id,
-       a.sim, a.semantic_rank, l.lexical_rank, l.lexical_score,
-       (
-         COALESCE(1.0 / ({_RRF_K} + a.semantic_rank), 0.0)
-         + {_LEXICAL_WEIGHT} *
-           COALESCE(1.0 / ({_RRF_K} + l.lexical_rank), 0.0)
-       ) * (100.0 * ({_RRF_K} + 1) / (1.0 + {_LEXICAL_WEIGHT}))
-         AS rank_score,
-       count(a.vacancy_id) OVER () AS ann_rows
-FROM ann a
-FULL OUTER JOIN lexical l
-  ON l.vacancy_id = a.vacancy_id
- AND l.offer_revision_id = a.offer_revision_id
-ORDER BY rank_score DESC, COALESCE(a.vacancy_id, l.vacancy_id)
-LIMIT :k
-"""
-
-
-def _hybrid_candidates_sql(lexical_weight: float) -> str:
-    """SQL híbrido con el peso léxico indicado, derivado del de v1.
-
-    Camino ÚNICO de construcción: v3 (legacy, peso en constante) y v4 (peso en
-    la receta persistida) lo comparten, con lo que la equivalencia v4↔v3 con el
-    mismo peso es byte a byte por construcción, no por confianza. La derivación
-    por replace no falla sola cuando el patrón cambia (misma lección que
-    _EXACT_INTRA_HISTORY_SQL en dedup): se cuenta cada patrón antes de tocarlo.
-    """
-    patron_suma = f"+ {_LEXICAL_WEIGHT} *"
-    patron_norm = f"(1.0 + {_LEXICAL_WEIGHT})"
-    if (
-        HYBRID_CANDIDATES_SQL.count(patron_suma) != 1
-        or HYBRID_CANDIDATES_SQL.count(patron_norm) != 1
-    ):
-        raise RuntimeError(
-            "el SQL de v1 ya no contiene los patrones de peso esperados: "
-            "la derivación produciría un SQL con el peso equivocado"
-        )
-    return HYBRID_CANDIDATES_SQL.replace(
-        patron_suma, "+ %s *" % lexical_weight
-    ).replace(patron_norm, "(1.0 + %s)" % lexical_weight)
-
-
-# El SQL de v2/v3: idéntico en forma al de v1 pero con SU peso léxico. Compartir
-# la constante habría significado que ajustar v2 MUTA v1 — la clase de
-# acoplamiento que el golden de inmutabilidad existe para impedir.
-HYBRID2_CANDIDATES_SQL = _hybrid_candidates_sql(HYBRID2_LEXICAL_WEIGHT)
-
-
-# ---------------------------------------------------------------- v5 rerank
-# Señales deterministas de intención/compatibilidad (cierre v5, predeclaración
-# 567daf7/6992d40). Léxicos ACOTADOS y VERSIONADOS: la receta los nombra y el
-# evaluador valida que el binario los implementa. Dato fuera de léxico =
-# NEUTRAL, jamás exclusión. Remote/Anywhere/Worldwide expresan modalidad o
-# deseo, no permiso legal: no expanden el conjunto compatible.
-_US_STATES = frozenset(
-    {
-        "alabama",
-        "alaska",
-        "arizona",
-        "arkansas",
-        "california",
-        "colorado",
-        "connecticut",
-        "delaware",
-        "florida",
-        "georgia",
-        "hawaii",
-        "idaho",
-        "illinois",
-        "indiana",
-        "iowa",
-        "kansas",
-        "kentucky",
-        "louisiana",
-        "maine",
-        "maryland",
-        "massachusetts",
-        "michigan",
-        "minnesota",
-        "mississippi",
-        "missouri",
-        "montana",
-        "nebraska",
-        "nevada",
-        "new hampshire",
-        "new jersey",
-        "new mexico",
-        "new york",
-        "north carolina",
-        "north dakota",
-        "ohio",
-        "oklahoma",
-        "oregon",
-        "pennsylvania",
-        "rhode island",
-        "south carolina",
-        "south dakota",
-        "tennessee",
-        "texas",
-        "utah",
-        "vermont",
-        "virginia",
-        "washington",
-        "west virginia",
-        "wisconsin",
-        "wyoming",
-    }
-)
-_EUROPE = frozenset(
-    {
-        "switzerland",
-        "spain",
-        "france",
-        "germany",
-        "italy",
-        "austria",
-        "portugal",
-        "greece",
-        "netherlands",
-        "belgium",
-        "poland",
-        "ireland",
-        "united kingdom",
-        "uk",
-        "norway",
-        "sweden",
-        "denmark",
-        "finland",
-        "czech republic",
-        "hungary",
-        "romania",
-        "bulgaria",
-        "croatia",
-        "slovakia",
-        "slovenia",
-        "estonia",
-        "latvia",
-        "lithuania",
-        "luxembourg",
-        "malta",
-        "cyprus",
-        "iceland",
-        "ukraine",
-        "serbia",
-        "bosnia and herzegovina",
-        "andorra",
-        "monaco",
-        "liechtenstein",
-        "san marino",
-        "albania",
-        "north macedonia",
-        "montenegro",
-        "moldova",
-        "kosovo",
-        "belarus",
-    }
-)
-_COUNTRIES = _EUROPE | frozenset(
-    {
-        "usa",
-        "united states",
-        "canada",
-        "mexico",
-        "brazil",
-        "argentina",
-        "colombia",
-        "chile",
-        "peru",
-        "india",
-        "philippines",
-        "japan",
-        "china",
-        "australia",
-        "new zealand",
-        "turkey",
-        "egypt",
-        "kenya",
-        "nigeria",
-        "south africa",
-        "israel",
-        "singapore",
-        "south korea",
-        "vietnam",
-        "indonesia",
-        "thailand",
-        "el salvador",
-        "guatemala",
-        "honduras",
-        "costa rica",
-        "panama",
-        "ecuador",
-        "uruguay",
-        "paraguay",
-        "bolivia",
-        "venezuela",
-        "dominican republic",
-    }
-)
-_GLOBAL_MARKERS = frozenset(
-    {
-        "anywhere in the world",
-        "international",
-        "worldwide",
-        "global",
-        "anywhere",
-        "remote",
-    }
-)
-# Ciudades → país SOLO para tokens del PERFIL (léxico acotado a las plazas
-# que los perfiles reales declaran; una ciudad de oferta no parseada = neutral).
-_CITY_TO_COUNTRY = {
-    "geneva": "switzerland",
-    "zurich": "switzerland",
-    "basel": "switzerland",
-    "bern": "switzerland",
-    "lausanne": "switzerland",
-    "valencia": "spain",
-    "madrid": "spain",
-    "barcelona": "spain",
-}
-_MODALITY_TOKENS = frozenset({"remote", "anywhere", "worldwide", "hybrid", "onsite"})
-_TITLE_LANGS = frozenset(
-    {
-        "english",
-        "french",
-        "german",
-        "spanish",
-        "portuguese",
-        "italian",
-        "dutch",
-        "japanese",
-        "chinese",
-        "mandarin",
-        "cantonese",
-        "korean",
-        "arabic",
-        "russian",
-        "polish",
-        "turkish",
-        "hebrew",
-        "greek",
-        "swedish",
-        "norwegian",
-        "danish",
-        "finnish",
-        "czech",
-        "hungarian",
-        "romanian",
-        "ukrainian",
-        "vietnamese",
-        "thai",
-        "indonesian",
-        "hindi",
-    }
-)
-_GEO_LEXICONS = {"v1": True}
-_LANG_LEXICONS = {"v1": True}
-
-
-def _compatible_countries(locations) -> frozenset:
-    """Países compatibles declarados por el perfil. Tokens de modalidad no
-    cuentan; «Europe» expande al léxico europeo; ciudad del léxico → su país;
-    lo demás se ignora (no restringe)."""
-    out = set()
-    for tok in locations or ():
-        t = str(tok).strip().lower()
-        if t in _MODALITY_TOKENS:
-            continue
-        if t == "europe":
-            out |= _EUROPE
-        elif t in _COUNTRIES:
-            out.add("usa" if t == "united states" else t)
-        elif t in _CITY_TO_COUNTRY:
-            out.add(_CITY_TO_COUNTRY[t])
-    return frozenset(out)
-
-
-# Regex por entrada del léxico con frontera de palabra: «india» no dispara en
-# «Indiana», y las entradas multi-palabra («bosnia and herzegovina») matchean
-# en cualquier posición del texto. Compilado una vez al importar.
-_PAISES_RE = {
-    pais: re.compile(r"\b" + re.escape(pais) + r"\b")
-    for pais in _COUNTRIES | _US_STATES
-}
-_USA_RE = re.compile(r"\(usa\)|\busa\b|\bunited states\b")
-
-
-def _offer_countries(location) -> frozenset:
-    """TODOS los países reconocidos en la restricción geográfica de la oferta
-    (P2 revisión 2026-09-03: quedarse con el primero convertía
-    «Germany / Switzerland» en incompatible para un perfil suizo). Conjunto
-    vacío = neutral (marcador global, vacío o texto fuera de léxico)."""
-    if not location:
-        return frozenset()
-    loc = str(location).strip().lower()
-    out = set()
-    if _USA_RE.search(loc):
-        out.add("usa")
-    for pais, patron in _PAISES_RE.items():
-        if patron.search(loc):
-            if pais in _US_STATES or pais == "united states":
-                out.add("usa")
-            else:
-                out.add(pais)
-    return frozenset(out)
-
-
-def _title_language_requirement(titulo) -> tuple[str | None, frozenset]:
-    """Requisito de idiomas del TÍTULO: (modo, idiomas) con modo ∈
-    {"all", "any", None}.
-
-    P2 revisión 2026-09-03: «English or Spanish» NO es un requisito de ambos.
-    Solo se sostienen las formas explícitas: conectados por «or» ⇒ cualquiera
-    («any»); por «&»/«and»/coma ⇒ todos («all»); un solo idioma ⇒ ese idioma;
-    barra («English/French») o conectores mezclados ⇒ ambiguo ⇒ neutral
-    (None). Solo el título: una mención en la descripción es incidental."""
-    texto = (titulo or "").lower()
-    hallados = []  # (posición, idioma) en orden de aparición
-    for m in re.finditer(r"[a-zà-ÿ]+", texto):
-        if m.group(0) in _TITLE_LANGS:
-            idioma = m.group(0)
-            if idioma in {"mandarin", "cantonese"}:
-                idioma = "chinese"
-            hallados.append((m.start(), m.end(), idioma))
-    idiomas = frozenset(i for _, _, i in hallados)
-    if not idiomas:
-        return None, frozenset()
-    if len(idiomas) == 1:
-        return "all", idiomas
-    # conectores ENTRE menciones consecutivas
-    conectores = set()
-    for (_, fin_a, _), (ini_b, _, _) in zip(hallados, hallados[1:]):
-        entre = texto[fin_a:ini_b]
-        if "/" in entre:
-            conectores.add("/")
-        elif re.search(r"\bor\b", entre):
-            conectores.add("or")
-        else:
-            conectores.add("and")
-    if conectores == {"or"}:
-        return "any", idiomas
-    if conectores == {"and"}:
-        return "all", idiomas
-    return None, idiomas  # barra o mezcla ⇒ ambiguo ⇒ neutral
-
-
-def _pair_compatibility(titulo, location, remote, prefs) -> dict:
-    """Compatibilidad DEMOSTRADA de una pareja (perfil, oferta) — fuente
-    ÚNICA (P2-1): la usan el rerank v5 y el tier del cross-encoder.
-    Desconocido/ambiguo = neutral; solo una incompatibilidad demostrable
-    (remoto-only vs presencial, países conocidos y disjuntos, idioma exigido
-    del título no acreditado) marca la pareja."""
-    inc_loc = False
-    remote_only = prefs.get("remote_pref") == "remote_only"
-    if remote_only and remote is False:
-        inc_loc = True
-    elif remote is True:
-        paises = _offer_countries(location)
-        compat = prefs.get("_compat")
-        if compat is None:
-            compat = _compatible_countries(prefs.get("locations"))
-        if paises and compat and not (paises & compat):
-            inc_loc = True
-    faltan_idiomas: frozenset = frozenset()
-    modo, req = _title_language_requirement(titulo)
-    propios = {str(x).strip().lower() for x in prefs.get("languages") or ()}
-    if req and propios and modo is not None:
-        if modo == "all" and not req <= propios:
-            faltan_idiomas = req - frozenset(propios)
-        elif modo == "any" and not (req & propios):
-            faltan_idiomas = req
-    return {"inc_loc": inc_loc, "lang_missing": sorted(faltan_idiomas)}
-
-
-def _rerank_score(base, role_sim, titulo, location, remote, prefs, receta):
-    """Puntuación v5 de UN candidato (pura y determinista).
-
-    base = rank_score RRF; señales según la receta (0 = señal apagada).
-    Dato ausente/ambiguo ⇒ neutral. Devuelve (score, componentes)."""
-    sim = float(role_sim or 0.0)
-    theta = receta["role_theta"]
-    exceso = max(0.0, sim - theta)
-    s = float(base)
-    comp = {"base_rrf": round(float(base), 4), "role_sim": round(sim, 4)}
-    if receta["role_w"]:
-        s *= 1 + receta["role_w"] * exceso
-    compat = _pair_compatibility(titulo, location, remote, prefs)
-    inc_loc = compat["inc_loc"] if receta["p_loc"] else False
-    if inc_loc:
-        s *= 1 - receta["p_loc"]
-    faltan_idiomas = compat["lang_missing"] if receta["p_lang"] else []
-    if faltan_idiomas:
-        s *= 1 - receta["p_lang"]
-    if receta["role_a"]:
-        s += 100.0 * receta["role_a"] * exceso
-    comp |= {"loc_incompatible": inc_loc, "lang_missing": list(faltan_idiomas)}
-    return s, comp
-
-
-def _rerank_scale(receta) -> float:
-    """Máximo teórico de la puntuación v5 — el score persistido se normaliza
-    con él a 0..100 (contrato NUMERIC(6,2)); escala monotónica: no cambia el
-    orden. Sin él, la familia aditiva saturaría el clamp en 100 y empataría
-    los primeros puestos en silencio."""
-    return 100.0 * (1 + receta["role_w"] * (1 - receta["role_theta"])) + 100.0 * receta[
-        "role_a"
-    ] * (1 - receta["role_theta"])
-
-
-# Versiones de consulta léxica que una receta v4+ puede nombrar. La receta
-# VALIDA contra la implementación: nombrar una versión que el binario no
-# implementa es error, no silencio.
-_LEXICAL_QUERY_BUILDERS = {"v2": None}  # se rellena tras definir las funciones
-
-
-_RERANK_SIGNALS_SQL = (
-    "SELECT o.id AS orid, o.content->>'title' AS titulo, "
-    "o.content->>'location' AS location, o.content->>'remote' AS remote, "
-    "(SELECT max(similarity(lower(coalesce(o.content->>'title','')), t.t)) "
-    " FROM unnest(CAST(:targets AS text[])) AS t(t)) AS role_sim "
-    "FROM offer_revisions o WHERE o.id = ANY(CAST(:orids AS uuid[]))"
-)
-
-
-def _validated_rerank_recipe(policy_weights: dict) -> dict:
-    """Receta de una política ``hybrid_rrf_rerank`` (v5+): TODOS los
-    parámetros que cambian el resultado viven en la fila. Señal con valor 0 =
-    apagada; léxicos nombrados y validados contra el binario."""
-    esperadas = {
-        "algorithm",
-        "lexical_query",
-        "lexical_weight",
-        "rrf_k",
-        "rerank",
-        "role_theta",
-        "role_w",
-        "role_a",
-        "p_loc",
-        "p_lang",
-        "geo_lexicon",
-        "lang_lexicon",
-    }
-    claves = set(policy_weights)
-    if claves != esperadas:
-        raise ValueError(
-            f"receta hybrid_rrf_rerank inválida: claves {sorted(claves)}, "
-            f"esperadas {sorted(esperadas)}"
-        )
-    base = _validated_recipe(
-        {k: policy_weights[k] for k in ("lexical_query", "lexical_weight", "rrf_k")}
-        | {"algorithm": "hybrid_rrf"}
-    )
-    if policy_weights["rerank"] != "v1":
-        raise ValueError(f"receta: rerank {policy_weights['rerank']!r} no implementado")
-    if policy_weights["geo_lexicon"] not in _GEO_LEXICONS:
-        raise ValueError(
-            f"receta: geo_lexicon {policy_weights['geo_lexicon']!r} desconocido"
-        )
-    if policy_weights["lang_lexicon"] not in _LANG_LEXICONS:
-        raise ValueError(
-            f"receta: lang_lexicon {policy_weights['lang_lexicon']!r} desconocido"
-        )
-    for campo, lo, hi in (
-        ("role_theta", 0.0, 1.0),
-        ("role_w", 0.0, 100.0),
-        ("role_a", 0.0, 100.0),
-        ("p_loc", 0.0, 0.999),
-        ("p_lang", 0.0, 0.999),
-    ):
-        v = policy_weights[campo]
-        if (
-            not isinstance(v, (int, float))
-            or isinstance(v, bool)
-            or not math.isfinite(v)
-            or not lo <= v <= hi
-        ):
-            raise ValueError(f"receta: {campo}={v!r} fuera de rango [{lo}, {hi}]")
-    return dict(
-        policy_weights,
-        algorithm="hybrid_rrf_rerank",
-        lexical_weight=base["lexical_weight"],
-    )
-
-
-def _validated_cross_encoder_recipe(policy_weights: dict) -> dict:
-    """Receta de una política ``cross_encoder`` (Fase 2 cierre definitivo):
-    modelo, revisión CLAVADA, huella de artefactos, versión de entrada,
-    activación y backend forman parte de la receta — un cambio es otra
-    versión. La recuperación de candidatos reutiliza la del híbrido v4
-    (lexical_query/lexical_weight/rrf_k), validada contra el binario."""
-    esperadas = {
-        "algorithm",
-        "model",
-        "model_revision",
-        "model_fingerprint",
-        "input",
-        "activation",
-        "backend",
-        "lexical_query",
-        "lexical_weight",
-        "rrf_k",
-    }
-    claves = set(policy_weights)
-    if policy_weights.get("algorithm") == "cross_encoder_tier":
-        # P2-1: el tier añade la regla de compatibilidad a la receta.
-        esperadas = esperadas | {"compat_rule"}
-        if policy_weights.get("compat_rule") != "tier-v1":
-            raise ValueError(
-                f"receta: compat_rule {policy_weights.get('compat_rule')!r} "
-                "no implementada (soportada: tier-v1)"
-            )
-    # Un modelo FINE-TUNED (v3+) añade la procedencia del entrenamiento; el
-    # resto de la receta es idéntico. Sin esa clave, el modelo debe ser de hub.
-    finetuned = "train_data_sha256" in claves
-    if finetuned:
-        esperadas = esperadas | {"train_data_sha256"}
-    if claves != esperadas:
-        raise ValueError(
-            f"receta cross_encoder inválida: claves {sorted(claves)}, "
-            f"esperadas {sorted(esperadas)}"
-        )
-    if finetuned:
-        tds = policy_weights["train_data_sha256"]
-        if not (isinstance(tds, str) and re.fullmatch(r"[0-9a-f]{64}", tds)):
-            raise ValueError(f"receta: train_data_sha256 {tds!r} debe ser sha256")
-        if not str(policy_weights["model"]).startswith("/"):
-            raise ValueError(
-                "receta fine-tuned: model debe ser la RUTA del artefacto "
-                "local sellado por model_fingerprint"
-            )
-    elif str(policy_weights["model"]).startswith("/"):
-        raise ValueError(
-            "receta: un modelo local exige train_data_sha256 (procedencia)"
-        )
-    _validated_recipe(
-        {k: policy_weights[k] for k in ("lexical_query", "lexical_weight", "rrf_k")}
-        | {"algorithm": "hybrid_rrf"}
-    )
-    from jobhunt_core import cross_encoder as ce
-
-    if policy_weights["input"] != ce.INPUT_VERSION:
-        raise ValueError(
-            f"receta: input {policy_weights['input']!r} no implementado "
-            f"(binario: {ce.INPUT_VERSION})"
-        )
-    if policy_weights["activation"] not in ce.ACTIVATIONS:
-        raise ValueError(
-            f"receta: activation {policy_weights['activation']!r} no soportada"
-        )
-    if policy_weights["backend"] != ce.BACKEND:
-        raise ValueError(f"receta: backend {policy_weights['backend']!r} no soportado")
-    modelo = policy_weights["model"]
-    if not isinstance(modelo, str) or not modelo.strip():
-        raise ValueError("receta: model vacío")
-    rev = policy_weights["model_revision"]
-    if not (isinstance(rev, str) and re.fullmatch(r"[0-9a-f]{40}", rev)):
-        raise ValueError(f"receta: model_revision {rev!r} debe ser un SHA de 40 hex")
-    huella = policy_weights["model_fingerprint"]
-    if not (isinstance(huella, str) and re.fullmatch(r"[0-9a-f]{64}", huella)):
-        raise ValueError(
-            f"receta: model_fingerprint {huella!r} debe ser sha256 (64 hex)"
-        )
-    return dict(policy_weights)
-
-
-_CE_DOCS_SQL = (
-    "SELECT o.id AS orid, o.content->>'title' AS titulo, "
-    "o.content->>'location' AS location, "
-    "o.content->>'remote' AS remote, "
-    "o.content->>'description' AS descripcion "
-    "FROM offer_revisions o WHERE o.id = ANY(CAST(:orids AS uuid[]))"
-)
-
-_CE_CACHE_SQL = (
-    "SELECT offer_revision_id, score_final, scores FROM match_evaluations "
-    "WHERE profile_id = :pid AND scoring_policy_id = :spid "
-    "  AND profile_revision_id = :prid AND model_id = :mid "
-    "  AND offer_revision_id = ANY(CAST(:orids AS uuid[]))"
-)
-
-
-async def _ce_prepare(
-    session,
-    candidates,
-    prof,
-    profile_id,
-    model_id,
-    policy_id,
-    receta_ce,
-):
-    """FASE de preparación del cross-encoder (P1-3): TODAS las lecturas de BD
-    (cache por identidad absoluta + documentos de los misses + consultas),
-    SIN inferencia. El resultado es autosuficiente para puntuar sin BD."""
-    from jobhunt_core import cross_encoder as ce
-
-    orids = [str(c.offer_revision_id) for c in candidates]
-    cache = {
-        r.offer_revision_id: r
-        for r in (
-            await session.execute(
-                sa.text(_CE_CACHE_SQL),
-                {
-                    "pid": profile_id,
-                    "spid": policy_id,
-                    "prid": prof.revision_id,
-                    "mid": model_id,
-                    "orids": orids,
-                },
-            )
-        ).all()
-    }
-    misses = [c for c in candidates if c.offer_revision_id not in cache]
-    documentos = []
-    docs_meta = {}
-    if misses:
-        docs_meta = {
-            r.orid: r
-            for r in (
-                await session.execute(
-                    sa.text(_CE_DOCS_SQL),
-                    {"orids": [str(c.offer_revision_id) for c in misses]},
-                )
-            ).all()
-        }
-        for c in misses:
-            m = docs_meta.get(c.offer_revision_id)
-            if m is None:
-                raise ValueError(
-                    f"cross-encoder sin documento para offer_revision "
-                    f"{c.offer_revision_id}"
-                )
-            documentos.append(ce.build_document(m.titulo, m.location, m.descripcion))
-    return {
-        "candidates": candidates,
-        "cache": cache,
-        "misses": misses,
-        "documentos": documentos,
-        "docs_meta": docs_meta if misses else {},
-        "consultas": ce.build_queries(prof.content),
-        "receta_ce": receta_ce,
-        # prefs para la compatibilidad del TIER (parte de la identidad de la
-        # pareja: viven en la revisión del perfil)
-        "prefs": {
-            "languages": prof.content.get("languages"),
-            "locations": prof.content.get("locations"),
-            "remote_pref": prof.content.get("remote_pref"),
-        },
-    }
-
-
-def _ce_score_misses(prep) -> dict:
-    """FASE de inferencia (P1-3): CPU pura, SIN sesión de BD ni transacción —
-    ejecutable fuera del event loop. Un fallo propaga y nada se persiste."""
-    from jobhunt_core import cross_encoder as ce
-
-    receta_ce = prep["receta_ce"]
-    if not prep["misses"]:
-        return {}
-    probs = ce.score_documents(
-        receta_ce["model"],
-        receta_ce["model_revision"],
-        prep["consultas"],
-        prep["documentos"],
-        activation=receta_ce["activation"],
-        # Identidad EFECTIVA (P1-1): huella verificada al cargar; batch
-        # OPERATIVO del benchmark (P3-1).
-        fingerprint=receta_ce["model_fingerprint"],
-        batch_size=ce.CE_BATCH_SIZE,
-    )
-    return {c.offer_revision_id: p for c, p in zip(prep["misses"], probs)}
-
-
-def _ce_assemble(prep, frescos) -> list:
-    """FASE de ensamblado: filas del feed desde caché + inferencias, en orden
-    de feed. Pura."""
-    receta_ce = prep["receta_ce"]
-    cache = prep["cache"]
-    rows = []
-    for c in prep["candidates"]:
-        cacheada = cache.get(c.offer_revision_id)
-        if cacheada is not None:
-            # Verbatim: mismo score y mismos componentes que ya sirvió/serviría
-            # el feed — cache hit sin invocar el modelo.
-            rows.append(
-                {
-                    "vacancy_id": c.vacancy_id,
-                    "offer_revision_id": c.offer_revision_id,
-                    "score": float(cacheada.score_final),
-                    "score_parts": cacheada.scores,
-                }
-            )
-            continue
-        prob = frescos[c.offer_revision_id]
-        algoritmo = receta_ce["algorithm"]
-        parts = {
-            "algorithm": algoritmo,
-            "recipe": receta_ce,
-            "ce_prob": round(prob, 6),
-            "similarity": (round(float(c.sim), 6) if c.sim is not None else None),
-            "semantic_rank": c.semantic_rank,
-            "lexical_rank": c.lexical_rank,
-        }
-        if algoritmo == "cross_encoder_tier":
-            m = prep["docs_meta"][c.offer_revision_id]
-            compat = _pair_compatibility(
-                m.titulo,
-                m.location,
-                {"true": True, "false": False}.get(m.remote),
-                prep["prefs"],
-            )
-            tier = 0 if (compat["inc_loc"] or compat["lang_missing"]) else 1
-            score = round(50.0 * tier + 49.99 * prob, 2)
-            parts |= {"tier": tier, "compat": compat}
-        else:
-            score = round(prob * 100.0, 2)
-        rows.append(
-            {
-                "vacancy_id": c.vacancy_id,
-                "offer_revision_id": c.offer_revision_id,
-                "score": score,
-                "score_parts": parts,
-            }
-        )
-    rows.sort(key=lambda r: (-r["score"], str(r["vacancy_id"])))
-    return rows
-
-
-async def _cross_encoder_rows(
-    session,
-    candidates,
-    prof,
-    profile_id,
-    model_id,
-    policy_id,
-    receta_ce,
-):
-    """Camino de UNA fase (medición/dev): preparar + puntuar + ensamblar en la
-    misma sesión. La evaluación productiva usa las fases por separado."""
-    prep = await _ce_prepare(
-        session, candidates, prof, profile_id, model_id, policy_id, receta_ce
-    )
-    return _ce_assemble(prep, _ce_score_misses(prep))
-
-
-async def _rerank_candidates(session, candidates, content, receta):
-    """Aplica el rerank v5 sobre el conjunto YA recuperado: UNA consulta de
-    señales para todo el lote (sin N+1) + puntuación pura por candidato.
-    Devuelve filas ordenadas (score DESC, vacancy ASC) con sus componentes."""
-    targets = [
-        t.strip().lower()
-        for t in [content.get("title") or ""] + list(content.get("skills") or ())
-        if t and t.strip()
-    ]
-    if not targets:
-        targets = [""]
-    orids = [str(c.offer_revision_id) for c in candidates]
-    señales = {
-        r.orid: r
-        for r in (
-            await session.execute(
-                sa.text(_RERANK_SIGNALS_SQL),
-                {"targets": targets, "orids": orids},
-            )
-        ).all()
-    }
-    prefs = {
-        "languages": content.get("languages"),
-        "remote_pref": content.get("remote_pref"),
-        "_compat": _compatible_countries(content.get("locations")),
-    }
-    escala = _rerank_scale(receta)
-    out = []
-    for c in candidates:
-        sig = señales.get(c.offer_revision_id)
-        if sig is None:
-            raise ValueError(
-                f"rerank sin señales para offer_revision {c.offer_revision_id}"
-            )
-        remoto = {"true": True, "false": False}.get(sig.remote)
-        bruto, comp = _rerank_score(
-            c.rank_score,
-            sig.role_sim,
-            sig.titulo,
-            sig.location,
-            remoto,
-            prefs,
-            receta,
-        )
-        out.append(
-            {
-                "vacancy_id": c.vacancy_id,
-                "offer_revision_id": c.offer_revision_id,
-                "sim": c.sim,
-                "semantic_rank": c.semantic_rank,
-                "lexical_rank": c.lexical_rank,
-                "lexical_score": c.lexical_score,
-                "score": round(min(100.0, max(0.0, bruto / escala * 100.0)), 2),
-                "rerank": comp,
-            }
-        )
-    out.sort(key=lambda r: (-r["score"], str(r["vacancy_id"])))
-    return out
-
-
-def _validated_recipe(policy_weights: dict) -> dict:
-    """Valida la receta persistida de una política ``hybrid_rrf`` (v4+).
-
-    P1-A: el comportamiento se deriva de la fila, no del binario. Una receta
-    incompleta, con campos extra o con valores que esta implementación no
-    soporta no evalúa nada — mejor un error nombrable que un régimen mezclado.
-    """
-    esperadas = {"algorithm", "lexical_query", "lexical_weight", "rrf_k"}
-    claves = set(policy_weights)
-    if claves != esperadas:
-        raise ValueError(
-            f"receta hybrid_rrf inválida: claves {sorted(claves)}, "
-            f"esperadas {sorted(esperadas)}"
-        )
-    if policy_weights["lexical_query"] not in _LEXICAL_QUERY_BUILDERS:
-        raise ValueError(
-            "receta hybrid_rrf: lexical_query "
-            f"{policy_weights['lexical_query']!r} no implementada "
-            f"(soportadas: {sorted(_LEXICAL_QUERY_BUILDERS)})"
-        )
-    if policy_weights["rrf_k"] != _RRF_K:
-        raise ValueError(
-            f"receta hybrid_rrf: rrf_k={policy_weights['rrf_k']!r} no "
-            f"soportado por esta implementación (rrf_k={_RRF_K})"
-        )
-    peso = policy_weights["lexical_weight"]
-    if (
-        not isinstance(peso, (int, float))
-        or isinstance(peso, bool)
-        or not math.isfinite(peso)
-        or peso <= 0
-    ):
-        raise ValueError(
-            f"receta hybrid_rrf: lexical_weight={peso!r} debe ser un "
-            "número finito y positivo"
-        )
-    return dict(policy_weights)
-
-
-def _semantic_arm_filled(filas, target: int, hybrid: bool) -> bool:
-    """Suficiencia del brazo SEMÁNTICO por separado (auditoría R8 §2.2.4).
-
-    En modo híbrido, `len(filas) >= target` puede cumplirse con el FTS llenando
-    la unión mientras el ANN volvió medio vacío por el scan acotado — y ese
-    underfill semántico es EXACTAMENTE el que pierde a los relevantes sin señal
-    léxica (ofertas sin descripción, términos fuera de la consulta). El brazo
-    ANN está lleno solo si aporta por sí mismo tantas filas como el objetivo.
-
-    Se mide con `ann_rows` (tamaño del CTE `ann`, igual en todas las filas) y
-    no contando `semantic_rank` en `filas`: esas ya vienen fusionadas y
-    cortadas por `LIMIT :k`, y las solo-léxicas ocupan parte del corte, así
-    que la cuenta no llegaba nunca al objetivo y el respaldo exacto se
-    disparaba siempre (85 de 85 evaluaciones el 2026-11-25, tarea 2.1)."""
-    if not hybrid:
-        return True
-    if not filas:
-        return False
-    return filas[0].ann_rows >= target
-
-
-def _lexical_query(content: dict) -> str:
-    """Consulta OR acotada a señales explícitas del perfil, nunca al CV entero."""
-    raw = " ".join(
-        [str(content.get("title") or "")]
-        + [str(skill) for skill in content.get("skills") or []]
-    ).casefold()
-    raw = raw.replace("c++", "cplusplus").replace("c#", "csharp")
-    tokens = list(dict.fromkeys(re.findall(r"[^\W\d_]\w{2,}", raw)))[:32]
-    return " OR ".join(tokens)
-
-
-# Palabras que aparecen repetidas en CUALQUIER CV y no nombran ningún rol.
-# Lista corta y PROBADA (test_matching): añadir aquí sin su test es reabrir la
-# puerta a que un término genérico expulse a uno informativo.
-_CV_STOP = frozenset(
-    """
-    experience experiences work working years management support team teams
-    strong excellent skills knowledge professional company companies role
-    roles responsibilities con para las los del una this that with from
-    and the have has been also able about
-""".split()
-)
-_LEX_CAP = 48  # tope de términos de la tsquery: coste acotado y probado
-
-
-def _lexical_query_v2(content: dict) -> str:
-    """Señales léxicas POR PESO, no por orden de serialización (v2).
-
-    1. Título y skills entran SIEMPRE y primero — son la declaración explícita
-       de la persona. Los skills se ordenan alfabéticamente a propósito: el
-       orden del array JSON no es una señal y no debe decidir empates.
-    2. Después, términos de ROL del cv_text completo: palabras repetidas
-       (frecuencia >= 2), no genéricas, que no estén ya arriba — la vía por la
-       que «teacher» existe aunque no esté en title/skills. Orden determinista
-       por (frecuencia desc, palabra asc).
-    3. El tope _LEX_CAP recorta SOLO la cola de menor peso.
-    """
-
-    def toks(texto: str) -> list[str]:
-        # >= 2 letras (no los 3 de v1): 'QA' o 'UX' son señales EXPLÍCITAS del
-        # usuario cuando vienen de título/skills. Los términos minados del CV
-        # mantienen el mínimo de 3 en su propio filtro, más abajo.
-        t = texto.casefold().replace("c++", "cplusplus").replace("c#", "csharp")
-        return re.findall(r"[^\W\d_]\w{1,}", t)
-
-    titulo = toks(str(content.get("title") or ""))
-    skills = sorted({w for sk in (content.get("skills") or []) for w in toks(str(sk))})
-    prioritarios = list(dict.fromkeys(titulo + skills))
-    ya = set(prioritarios)
-
-    frec: dict[str, int] = {}
-    for w in toks(str(content.get("cv_text") or "")):
-        if len(w) >= 3 and w not in ya and w not in _CV_STOP:
-            frec[w] = frec.get(w, 0) + 1
-    del_cv = [
-        w for w, n in sorted(frec.items(), key=lambda kv: (-kv[1], kv[0])) if n >= 2
-    ]
-
-    return " OR ".join((prioritarios + del_cv)[:_LEX_CAP])
-
-
-# Registro real de builders: se rellena aquí (tras definir las funciones) y no
-# arriba, para que nombrar una versión inexistente falle al validar la receta.
-_LEXICAL_QUERY_BUILDERS["v2"] = _lexical_query_v2
 
 
 def eval_key(offer_revision_id, profile_revision_id, model_id, policy_id) -> str:
@@ -1131,122 +117,25 @@ async def ensure_policy(
     return row.id
 
 
-# Política cross-encoder (Fase 2 cierre definitivo). El NOMBRE ordena
-# después de cosine-baseline y hybrid-rrf a propósito: activarla junto a la
-# canónica la deja en SOMBRA (el orden productivo es (name, prompt_version)).
-# La huella es sha256 del listado canónico «hash  fichero» de los artefactos
-# que carga el runtime (config, safetensors, sentencepiece, tokenizer*).
-XENC_POLICY_NAME = "xenc-mmarco"
-# v2 (2026-09-03): misma receta que v1 salvo activation=sigmoid_t4 — la plana
-# empataba el top de consultas anchas en 99.99 bajo NUMERIC(6,2) y el feed
-# habría ordenado por vacancy_id. Monótona: el ranking del modelo es idéntico;
-# v1 queda como historia inactiva.
-XENC_POLICY_VERSION = "v1"
-XENC_POLICY_WEIGHTS = {
-    "algorithm": "cross_encoder",
-    "model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
-    "model_revision": "1427fd652930e4ba29e8149678df786c240d8825",
-    "model_fingerprint": "0ef69f89417a9e60658765c534fb128b5e36cf1dde1243d1270b46f60ecc20a0",
-    "input": "v1",
-    "activation": "sigmoid",
-    "backend": "torch-cpu",
-    "lexical_query": "v2",
-    "lexical_weight": 0.25,
-    "rrf_k": 60,
-}
-
-# Fuente ÚNICA de metadatos por algoritmo (Fase 1 del cierre definitivo
-# 2026-09-03): un score es ABSOLUTO POR PAREJA si depende solo de (revisión de
-# perfil, revisión de oferta, modelo, receta) — jamás del resto del lote o del
-# corpus. Los relativos (rangos RRF, normalizaciones por máximo del lote) NO
-# pueden ser canónicos con la identidad append-only actual: tras un cambio de
-# corpus, eval_key conserva el score viejo (ON CONFLICT DO NOTHING) y winners
-# publicaría en el feed una mezcla de generaciones que ninguna ejecución
-# produjo. En SOMBRA siguen permitidos (medición, historia). La propiedad vive
-# AQUÍ, en código, por algoritmo — no es un booleano libre de la receta.
-XENC2_POLICY_VERSION = "v2"
-XENC2_POLICY_WEIGHTS = dict(XENC_POLICY_WEIGHTS, activation="sigmoid_t4")
-
-# P2-1 (revisión 2026-09-03): el CE puro ordena por afinidad temática e
-# ignora restricciones que el código YA detecta (el etiquetado ciego CE2 lo
-# atribuyó a EE. UU./Canadá e idiomas no acreditados). El TIER es la regla
-# PREDECLARADA, sin rejilla: nivel 1 = viable o desconocida, nivel 0 =
-# incompatible DEMOSTRADA (_pair_compatibility, fuente única); dentro de cada
-# nivel manda ce_prob. score = 50·tier + 49.99·ce_prob — absoluto por pareja
-# (perfil-revisión + oferta-revisión + receta), estable ante el lote.
-XENC_TIER_POLICY_NAME = "xtier-mmarco"
-XENC_TIER_POLICY_VERSION = "v1"
-XENC_TIER_POLICY_WEIGHTS = dict(
-    XENC2_POLICY_WEIGHTS,
-    algorithm="cross_encoder_tier",
-    compat_rule="tier-v1",
-)
-
-# P7-b (predeclaración 3d21bb4): candidata a examen — RankNet n=436
-# (dev 0.9872/0.8604 con cobertura 100 %, ronda 3) exportada a ONNX con
-# paridad 6e-06 verificada por el camino real. El backend onnx-cpu es parte
-# de la receta (P1-1: clave del motor) y es el MISMO en bootstrap externo,
-# examen y NAS — scores idénticos por construcción. El artefacto vive en la
-# ruta canónica del contenedor y su huella lo sella; la materialización va
-# por watermark (materialize_misses) con presupuesto predeclarado.
-XENC_RANKNET_POLICY_NAME = "xenc-ranknet"
-XENC_RANKNET_POLICY_VERSION = "v1"
-XENC_RANKNET_POLICY_WEIGHTS = dict(
-    XENC2_POLICY_WEIGHTS,
-    model="/models/xenc-ranknet-n436",
-    model_fingerprint=(
-        "58483c94c6f579a6219c3b5fbeef992ed85542f2d8c457bf1e5b7fc83e9eae01"
-    ),
-    backend="onnx-cpu",
-    train_data_sha256=(
-        "25cdd3a9037c13014188ec23ad19a1d7f6929920522875c54a3b3c57e526e01b"
-    ),
-)
-
-_ALGORITHM_PAIR_ABSOLUTE = {
-    "cosine": True,
-    "hybrid_rrf_v1": False,
-    "hybrid_rrf_v2": False,
-    "hybrid_rrf": False,
-    "hybrid_rrf_rerank": False,
-    # cross_encoder (Fase 2): probabilidad sigmoide por pareja — depende solo
-    # de (consulta del perfil, documento de la oferta, modelo, receta).
-    "cross_encoder": True,
-    # tier = CE (absoluto) + compatibilidad por pareja (absoluta): promovible.
-    "cross_encoder_tier": True,
-}
+# Algoritmos que esta versión sabe evaluar. Las filas históricas de las políticas
+# retiradas (híbridas RRF, rerank y cross-encoder; DT-151 R-15) siguen en
+# `scoring_policies` con sus evaluaciones, pero ni se evalúan ni se activan.
+#
+# Quien añada uno: su score debe ser ABSOLUTO POR PAREJA, es decir, depender
+# sólo de (revisión de perfil, revisión de oferta, modelo, receta). `eval_key` no
+# lleva la generación del corpus, así que un score relativo al lote dejaría en el
+# feed una mezcla de generaciones que ninguna ejecución produjo.
+SUPPORTED_ALGORITHMS = frozenset({"cosine"})
 
 
 def _algorithm_of(policy_weights: dict) -> str:
     return policy_weights.get("algorithm", "cosine")
 
 
-def _is_pair_absolute(policy_weights: dict) -> bool:
-    algo = _algorithm_of(policy_weights)
-    if algo not in _ALGORITHM_PAIR_ABSOLUTE:
-        # algoritmo desconocido = NO promovible (fail closed)
-        return False
-    return _ALGORITHM_PAIR_ABSOLUTE[algo]
-
-
 # Catálogo de políticas conocidas (P1-D): las FILAS que todo entorno debe
 # tener, con sus recetas canónicas. El bootstrap las asegura sin tocar la
 # activación; qué está activo lo decide SOLO declare_active_policies.
-POLICY_CATALOG = (
-    ("cosine-baseline", "v1", {}),
-    (HYBRID_POLICY_NAME, HYBRID_POLICY_VERSION, HYBRID_POLICY_WEIGHTS),
-    (HYBRID_POLICY_NAME, HYBRID2_POLICY_VERSION, HYBRID2_POLICY_WEIGHTS),
-    (HYBRID_POLICY_NAME, "v3", HYBRID2_POLICY_WEIGHTS),
-    (HYBRID_POLICY_NAME, HYBRID4_POLICY_VERSION, HYBRID4_POLICY_WEIGHTS),
-    (XENC_POLICY_NAME, XENC_POLICY_VERSION, XENC_POLICY_WEIGHTS),
-    (XENC_POLICY_NAME, XENC2_POLICY_VERSION, XENC2_POLICY_WEIGHTS),
-    (XENC_TIER_POLICY_NAME, XENC_TIER_POLICY_VERSION, XENC_TIER_POLICY_WEIGHTS),
-    (
-        XENC_RANKNET_POLICY_NAME,
-        XENC_RANKNET_POLICY_VERSION,
-        XENC_RANKNET_POLICY_WEIGHTS,
-    ),
-)
+POLICY_CATALOG = (("cosine-baseline", "v1", {}),)
 
 
 async def bootstrap_policy_catalog(session) -> dict:
@@ -1300,27 +189,22 @@ async def declare_active_policies(session, policy_ids) -> None:
             "declaración de políticas activas no satisfecha: "
             f"pedidas {ids}, activas {activas} — ids inexistentes o duplicados"
         )
-    # Valla de canonicidad ABSOLUTA (Fase 1 cierre definitivo): la política
-    # que resultaría canónica según el ORDEN PRODUCTIVO (la primera por
-    # (name, prompt_version) — el mismo ORDER BY de tasks/matching) no puede
-    # tener score relativo al lote. Las relativas solo como sombra detrás de
-    # una canónica absoluta.
-    canonica = (
-        await session.execute(
-            sa.text(
-                "SELECT name, prompt_version, weights FROM scoring_policies "
-                "WHERE active ORDER BY name, prompt_version LIMIT 1"
+    # Una fila activa que el binario no sabe evaluar haría fallar cada ciclo de
+    # matching; y si fuera la canónica, dejaría el feed sin quien lo mueva.
+    unsupported = [
+        f"{r.name}:{r.prompt_version} (algorithm={_algorithm_of(r.weights)!r})"
+        for r in (
+            await session.execute(
+                sa.text(
+                    "SELECT name, prompt_version, weights FROM scoring_policies "
+                    "WHERE active ORDER BY name, prompt_version"
+                )
             )
-        )
-    ).one()
-    if not _is_pair_absolute(canonica.weights):
-        raise ValueError(
-            f"la canónica resultante {canonica.name}:{canonica.prompt_version} "
-            f"tiene score RELATIVO al lote "
-            f"(algorithm={_algorithm_of(canonica.weights)!r}): tras un cambio "
-            "de corpus el feed serviría una mezcla de generaciones — "
-            "las relativas solo pueden ser sombra"
-        )
+        ).all()
+        if _algorithm_of(r.weights) not in SUPPORTED_ALGORITHMS
+    ]
+    if unsupported:
+        raise ValueError(f"algoritmo de matching no soportado: {unsupported}")
 
 
 # Corpus ELEGIBLE de un modelo: vacantes vivas cuya revisión canónica está embebida para él. El
@@ -1345,19 +229,16 @@ def _with_candidate_exclusions(
     apply_profile_exclusions: bool = True,
 ) -> str:
     """Frontera ÚNICA de exclusión de candidatos (revisión externa
-    2026-09-07): los predicados se inyectan en el WHERE de elegibilidad —
-    ANTES de los LIMIT de TODOS los brazos (ANN y léxico) y de la preparación
-    del cross-encoder.
+    2026-09-07): los predicados se inyectan en el WHERE de elegibilidad, ANTES
+    del LIMIT.
 
     Por qué en SQL y no después: filtrando DESPUÉS de recuperar, el excluido
     consume una plaza del top-K y un candidato elegible NUNCA se recupera; el
     universo medido deja de ser el declarado. Ese fue el defecto del examen
-    del 2026-09-06. Además el camino CE retornaba en `ok_prep` sin llegar
-    siquiera al filtro posterior: la exclusión se ignoraba en silencio.
+    del 2026-09-06.
 
-    Se cuenta el ancla antes de tocarla (misma disciplina que
-    `_hybrid_candidates_sql`): una derivación que deja de casar no puede
-    fallar en silencio."""
+    Se cuenta el ancla antes de tocarla: una derivación que deja de casar no
+    puede fallar en silencio."""
     extra = ""
     if exclude_dismissed:
         from jobhunt_core.feedback import effective_feedback_sql
@@ -1401,7 +282,7 @@ def _with_candidate_exclusions(
 CORPUS_GENERATION_SQL = "SELECT generation FROM corpus_generation WHERE id = 1"
 
 # Seam de tests para interleavings de publicación (None en producción):
-# corrutina invocada en F3 entre la revalidación (locks tomados) y la
+# corrutina invocada en F2 entre la revalidación (locks tomados) y la
 # escritura. Se inyecta con set_after_revalidation_hook.
 _after_revalidation = None
 
@@ -1528,32 +409,6 @@ async def canonical_model_id(session, profile_id):
     return None
 
 
-def _policy_recipes(policy_weights):
-    """(algoritmo, receta v4/v5, receta cross-encoder) validadas ANTES de tocar nada."""
-    algorithm = policy_weights.get("algorithm", "cosine")
-    receta_ce = None
-    if algorithm == "hybrid_rrf":
-        # v4+ (P1-A): la receta persistida manda; se valida ANTES de tocar nada.
-        receta = _validated_recipe(policy_weights)
-    elif algorithm == "hybrid_rrf_rerank":
-        # v5: candidatos de v4 + rerank determinista por señales de la receta.
-        receta = _validated_rerank_recipe(policy_weights)
-    elif algorithm in {"cross_encoder", "cross_encoder_tier"}:
-        # Fase 2 cierre definitivo: recuperación híbrida + score ABSOLUTO por
-        # pareja del cross-encoder local (receta con modelo/revisión/huella).
-        # El tier (P2-1) añade la compatibilidad demostrada por pareja.
-        receta_ce = _validated_cross_encoder_recipe(policy_weights)
-        receta = None
-    elif algorithm in {"cosine", "hybrid_rrf_v1", "hybrid_rrf_v2"}:
-        # Legacy congelado: el comportamiento de estas filas vive en el binario
-        # (v1→1.15, v2/v3→0.25) y los goldens lo fijan. No se crean filas nuevas
-        # con estos algoritmos: toda política híbrida nueva lleva receta.
-        receta = None
-    else:
-        raise ValueError(f"algoritmo de matching no soportado: {algorithm}")
-    return algorithm, receta, receta_ce
-
-
 async def _active_profile(session, profile_id, model_id):
     """Revisión vigente del perfil con su vector para este modelo, o None."""
     return (
@@ -1590,27 +445,7 @@ async def _eligible_target(session, model_id, limit):
     return min(limit, int(eligible))
 
 
-def _lexical_query_for(algorithm, recuperacion, content):
-    if recuperacion is not None:
-        return _LEXICAL_QUERY_BUILDERS[recuperacion["lexical_query"]](content)
-    if algorithm == "hybrid_rrf_v2":
-        return _lexical_query_v2(content)
-    if algorithm == "hybrid_rrf_v1":
-        return _lexical_query(content)
-    return ""
-
-
-def _candidate_sql_for(algorithm, recuperacion, hybrid):
-    if recuperacion is not None:
-        return _hybrid_candidates_sql(recuperacion["lexical_weight"])
-    if algorithm == "hybrid_rrf_v2":
-        return HYBRID2_CANDIDATES_SQL
-    if hybrid:
-        return HYBRID_CANDIDATES_SQL
-    return CANDIDATES_SQL
-
-
-async def _fetch_candidates(session, candidate_sql, params, limit, target, hybrid):
+async def _fetch_candidates(session, candidate_sql, params, limit, target):
     """Scan ANN robusto con fallback exacto sólo ante inanición REAL."""
     ef_search = min(max(limit, 40), 1000)
     await session.execute(sa.text(f"SET LOCAL hnsw.ef_search = {int(ef_search)}"))
@@ -1620,13 +455,12 @@ async def _fetch_candidates(session, candidate_sql, params, limit, target, hybri
     )
     candidates = (await session.execute(sa.text(candidate_sql), params)).all()
 
-    if len(candidates) < target or not _semantic_arm_filled(candidates, target, hybrid):
+    if len(candidates) < target:
         # Inanición REAL del scan acotado: el exacto responde siempre bien.
         logger.warning(
-            "matching: respaldo exacto profile=%s rows=%d ann_rows=%s target=%d",
+            "matching: respaldo exacto profile=%s rows=%d target=%d",
             params.get("pid"),
             len(candidates),
-            candidates[0].ann_rows if hybrid and candidates else None,
             target,
         )
         await session.execute(sa.text("SET LOCAL enable_indexscan = off"))
@@ -1637,66 +471,16 @@ async def _fetch_candidates(session, candidate_sql, params, limit, target, hybri
     return candidates
 
 
-def _reranked_rows(reranked, algorithm, receta):
-    rows = []
-    for r in reranked:
-        score_parts = {
-            "algorithm": algorithm,
-            "recipe": receta,
-            "similarity": (round(float(r["sim"]), 6) if r["sim"] is not None else None),
-            "semantic_rank": r["semantic_rank"],
-            "lexical_rank": r["lexical_rank"],
-            "lexical_score": (
-                round(float(r["lexical_score"]), 6)
-                if r["lexical_score"] is not None
-                else None
-            ),
-            # componentes del rerank: suficientes para explicar el orden
-            **r["rerank"],
+def _candidate_rows(candidates):
+    return [
+        {
+            "vacancy_id": c.vacancy_id,
+            "offer_revision_id": c.offer_revision_id,
+            "score": round(max(0.0, float(c.sim)) * 100, 2),
+            "score_parts": {"similarity": round(float(c.sim), 6)},
         }
-        rows.append(
-            {
-                "vacancy_id": r["vacancy_id"],
-                "offer_revision_id": r["offer_revision_id"],
-                "score": r["score"],
-                "score_parts": score_parts,
-            }
-        )
-    return rows
-
-
-def _candidate_rows(candidates, hybrid, algorithm, receta):
-    rows = []
-    for c in candidates:
-        if hybrid:
-            similarity = round(float(c.sim), 6) if c.sim is not None else None
-            score = round(min(100.0, max(0.0, float(c.rank_score))), 2)
-            score_parts = {
-                "algorithm": algorithm,
-                # Receta bajo la que se calculó ESTA fila: con ella una eval es
-                # auditable sin reconstruir qué constante regía en el binario.
-                **({"recipe": receta} if receta is not None else {}),
-                "similarity": similarity,
-                "semantic_rank": c.semantic_rank,
-                "lexical_rank": c.lexical_rank,
-                "lexical_score": (
-                    round(float(c.lexical_score), 6)
-                    if c.lexical_score is not None
-                    else None
-                ),
-            }
-        else:
-            score = round(max(0.0, float(c.sim)) * 100, 2)
-            score_parts = {"similarity": round(float(c.sim), 6)}
-        rows.append(
-            {
-                "vacancy_id": c.vacancy_id,
-                "offer_revision_id": c.offer_revision_id,
-                "score": score,
-                "score_parts": score_parts,
-            }
-        )
-    return rows
+        for c in candidates
+    ]
 
 
 async def compute_policy_feed(
@@ -1708,16 +492,14 @@ async def compute_policy_feed(
     exclude_dismissed: bool = False,
     with_corpus_generation: bool = False,
     exclude_vacancy_ids: list | None = None,
-    ce_inference: bool = True,
 ) -> dict:
     """Feed ACTUAL de una política: el ranking que produciría una ejecución
     completa AHORA, calculado y devuelto SIN persistir nada ni mover estado.
 
     P1 de la revisión externa 2026-09-03: eval_key no lleva generación del
-    corpus y los algoritmos RRF/rerank persisten rangos RELATIVOS al corpus —
-    tras una cosecha, el almacén append-only conserva scores viejos
-    (ON CONFLICT DO NOTHING) y su unión histórica es un ranking que ninguna
-    ejecución produjo (feed 1800→1814 observado). Este cálculo es la ÚNICA
+    corpus, así que tras una cosecha el almacén append-only es la UNIÓN de
+    varias ejecuciones, un ranking que ninguna produjo (feed 1800→1814
+    observado). Este cálculo es la ÚNICA
     fuente de verdad del feed de una política: la evaluación productiva
     persiste su resultado y la medición de desarrollo lo mide directamente.
 
@@ -1735,7 +517,9 @@ async def compute_policy_feed(
     ).scalar_one_or_none()
     if not isinstance(policy_weights, dict):
         raise ValueError(f"política inexistente o weights inválidos: {policy_id}")
-    algorithm, receta, receta_ce = _policy_recipes(policy_weights)
+    algorithm = _algorithm_of(policy_weights)
+    if algorithm not in SUPPORTED_ALGORITHMS:
+        raise ValueError(f"algoritmo de matching no soportado: {algorithm}")
 
     prof = await _active_profile(session, profile_id, model_id)
     if prof is None:
@@ -1776,13 +560,10 @@ async def compute_policy_feed(
             "profile_revision_id": prof.revision_id,
             "corpus_generation": None,
         }
-    recuperacion = receta_ce if receta_ce is not None else receta
-    lex_query = _lexical_query_for(algorithm, recuperacion, prof.content)
-    hybrid = bool(lex_query)
-    # Frontera ÚNICA: la exclusión entra en el SQL, antes de todos los LIMIT.
+    # Frontera ÚNICA: la exclusión entra en el SQL, antes del LIMIT.
     excl_ids = [str(x) for x in (exclude_vacancy_ids or [])]
     candidate_sql = _with_candidate_exclusions(
-        _candidate_sql_for(algorithm, recuperacion, hybrid),
+        CANDIDATES_SQL,
         exclude_dismissed=exclude_dismissed,
         exclude_ids=bool(excl_ids),
     )
@@ -1790,33 +571,11 @@ async def compute_policy_feed(
         "vec": prof.vec,
         "mid": model_id,
         "k": limit,
-        "lex_query": lex_query,
         "pid": profile_id,
         "excl_ids": excl_ids,
     }
-    candidates = await _fetch_candidates(
-        session, candidate_sql, params, limit, target, hybrid
-    )
-    if receta_ce is not None and candidates:
-        return await _cross_encoder_feed(
-            session,
-            candidates,
-            prof,
-            profile_id,
-            model_id,
-            policy_id,
-            receta_ce,
-            corpus_gen,
-            ce_inference,
-        )
-    if receta is not None and receta.get("rerank"):
-        # Rerank v5 SOBRE el conjunto ya recuperado (una consulta de señales
-        # para el lote entero; sin N+1). El orden y el score persistidos son
-        # los del rerank; los componentes van a score_parts.
-        reranked = await _rerank_candidates(session, candidates, prof.content, receta)
-        rows = _reranked_rows(reranked, algorithm, receta)
-    else:
-        rows = _candidate_rows(candidates, hybrid, algorithm, receta)
+    candidates = await _fetch_candidates(session, candidate_sql, params, limit, target)
+    rows = _candidate_rows(candidates)
     # Orden del FEED (no el bruto del SQL): score final redondeado DESC,
     # vacante ASC — la misma clave con la que sirve el feed canónico.
     rows.sort(key=lambda r: (-r["score"], str(r["vacancy_id"])))
@@ -1826,78 +585,6 @@ async def compute_policy_feed(
         "profile_revision_id": prof.revision_id,
         "corpus_generation": corpus_gen,
     }
-
-
-async def _cross_encoder_feed(
-    session,
-    candidates,
-    prof,
-    profile_id,
-    model_id,
-    policy_id,
-    receta_ce,
-    corpus_gen,
-    ce_inference,
-):
-    if not ce_inference:
-        # P1-3: la evaluación productiva PREPARA aquí (todas las lecturas
-        # de BD) y puntúa FUERA de la transacción; el ensamblado llega en
-        # la fase de persistencia.
-        prep = await _ce_prepare(
-            session, candidates, prof, profile_id, model_id, policy_id, receta_ce
-        )
-        return {
-            "status": "ok_prep",
-            "rows": [],
-            "prep": prep,
-            "profile_revision_id": prof.revision_id,
-            "corpus_generation": corpus_gen,
-        }
-    rows = await _cross_encoder_rows(
-        session, candidates, prof, profile_id, model_id, policy_id, receta_ce
-    )
-    return {
-        "status": "ok",
-        "rows": rows,
-        "profile_revision_id": prof.revision_id,
-        "corpus_generation": corpus_gen,
-    }
-
-
-# Margen para cerrar el lote en curso: SQL de persistencia, outbox, commit y
-# cierre de sesión. Se reserva ANTES de empezar una tanda. Proporcional al
-# presupuesto y acotado: con un fragmento de 1.200 s reserva 60 s; con
-# presupuestos pequeños (tests, sondas) no se come el fragmento entero.
-MATERIALIZE_CLOSE_MARGIN_S = 60.0
-MATERIALIZE_CLOSE_MARGIN_RATIO = 0.05
-
-
-def _margen_cierre(budget_seconds: float) -> float:
-    return min(
-        MATERIALIZE_CLOSE_MARGIN_S,
-        max(1.0, budget_seconds * MATERIALIZE_CLOSE_MARGIN_RATIO),
-    )
-
-
-async def materialize_misses(
-    session_factory,
-    profile_id,
-    model_id,
-    policy_id,
-    budget_seconds: float = 3600.0,
-    batch_pairs: int = 8,
-) -> dict:
-    """Budgeted execution; evaluation and persistence remain in this module."""
-    from jobhunt_core.materialization import materialize_misses as run
-
-    return await run(
-        session_factory,
-        profile_id,
-        model_id,
-        policy_id,
-        budget_seconds=budget_seconds,
-        batch_pairs=batch_pairs,
-    )
 
 
 async def _persist_eval_rows(
@@ -1911,9 +598,7 @@ async def _persist_eval_rows(
 ):
     """Persistencia CANÓNICA de evaluaciones (única frontera): filas
     idempotentes por eval_key + outbox de match.evaluated para las frescas,
-    en la MISMA transacción del llamador. La usan evaluate_profile (F3) y el
-    materializador incremental por watermark (P7-b) — jamás un segundo
-    mecanismo de escritura. Devuelve (eval_rows, winners, new_evals)."""
+    en la MISMA transacción del llamador. Devuelve (eval_rows, winners, new_evals)."""
     eval_rows = [
         {
             "id": uuid.uuid4(),
@@ -2025,16 +710,13 @@ async def evaluate_profile(
     limit: int = 100,
     move_current: bool = True,
     on_evaluated=None,
-    require_cache_only: bool = False,
 ) -> dict:
-    """Evalúa el perfil vigente contra el corpus embebido — TRIFÁSICO (P1-3
-    revisión 2026-09-03): la inferencia del cross-encoder tarda HORAS en el
-    NAS y corría con la transacción y el FOR UPDATE del perfil abiertos.
+    """Evalúa el perfil vigente contra el corpus embebido en DOS transacciones
+    (P1-3 revisión 2026-09-03): la recuperación puede tardar minutos en el NAS y
+    no debe retener el FOR UPDATE del perfil.
 
-    - FASE 1 (transacción corta, SIN lock): vallas, snapshot de identidades y
-      TODAS las lecturas (candidatos, documentos, caché).
-    - FASE 2 (sin BD): inferencia CPU fuera del event loop.
-    - FASE 3 (transacción corta): FOR UPDATE del perfil, REVALIDACIÓN de
+    - FASE 1 (SIN lock): snapshot de identidades y TODAS las lecturas.
+    - FASE 2 (transacción corta): FOR UPDATE del perfil, REVALIDACIÓN de
       identidades (revisión vigente y receta de la política); si derivaron,
       se DESCARTA sin publicar nada («descartado_por_deriva» — el ciclo
       siguiente reevalúa); si no, inserción idempotente, outbox, valla
@@ -2062,17 +744,6 @@ async def evaluate_profile(
                 {"id": policy_id},
             )
         ).scalar_one_or_none()
-        if (
-            move_current
-            and isinstance(pesos_snapshot, dict)
-            and not _is_pair_absolute(pesos_snapshot)
-        ):
-            # Valla pair_absolute: falla CERRADO antes de cualquier trabajo.
-            raise ValueError(
-                f"política {policy_id} con score RELATIVO al lote "
-                f"(algorithm={_algorithm_of(pesos_snapshot)!r}) no puede mover "
-                "el feed: materializaría una mezcla de generaciones"
-            )
         # Generación ANTES de leer candidatos (revisión 2026-09-04 P1): si el
         # corpus muta entre esta lectura y la de candidatos, la generación
         # fotografiada queda POR DEBAJO y la revalidación final descarta —
@@ -2088,7 +759,6 @@ async def evaluate_profile(
             policy_id,
             limit=limit,
             exclude_dismissed=False,
-            ce_inference=False,
         )
     # DT-148 B4: `with_corpus_generation` sólo elegía entre DOS lecturas de
     # `CORPUS_GENERATION_SQL` hechas en la MISMA transacción —el mismo número—,
@@ -2104,40 +774,15 @@ async def evaluate_profile(
         }
     prid = computed["profile_revision_id"]
 
-    # ---------- FASE 2: inferencia sin BD, fuera del event loop
-    if computed["status"] == "ok_prep":
-        import asyncio as _asyncio
-
-        if require_cache_only and computed["prep"]["misses"]:
-            # Publicación CACHE-ONLY (revisión externa 2026-09-07, hallazgo
-            # A): entre la materialización y la publicación pudo cambiar la
-            # revisión del perfil o el corpus, y la preparación nueva trae
-            # misses. Inferirlos aquí sería trabajo FUERA del presupuesto —
-            # justo lo que P7-b existe para impedir. Se devuelve el control
-            # al materializador, que los puntúa dentro de su fragmento.
-            return {
-                "status": "misses_pendientes",
-                "evaluated": 0,
-                "new_evals": 0,
-                "moved_current": False,
-                "misses": len(computed["prep"]["misses"]),
-                "profile_revision_id": prid,
-                "corpus_generation": corpus_gen,
-            }
-        frescos = await _asyncio.to_thread(_ce_score_misses, computed["prep"])
-        rows = _ce_assemble(computed["prep"], frescos)
-    else:
-        rows = computed["rows"]
     # Un conjunto elegible legítimamente VACÍO (p. ej. tras añadir exclusiones
     # que descartan todo) es una FOTOGRAFÍA PUBLICABLE, no un no-op: si se
     # retornara aquí, el feed seguiría sirviendo los punteros anteriores —
     # ofertas que el usuario acaba de excluir (revisión externa 2026-09-07,
-    # hallazgo B). Sigue a la fase 3, pasa la MISMA valla y limpia punteros.
+    # hallazgo B). Sigue a la fase 2, pasa la MISMA valla y limpia punteros.
     # Los caminos de error no llegan hasta aquí: `sin_vector` retorna antes y
-    # un fallo de BD/modelo propaga sin publicar nada.
-    computed = {"rows": rows}
+    # un fallo de BD propaga sin publicar nada.
 
-    # ---------- FASE 3: lock corto, revalidación y persistencia atómica
+    # ---------- FASE 2: lock corto, revalidación y persistencia atómica
     async with session_factory() as session:
         locked = (
             await session.execute(
@@ -2162,7 +807,7 @@ async def evaluate_profile(
         # lock y en la misma transacción que la escritura. Cualquier deriva ⇒
         # descartar SIN escribir nada ni mover el feed («descartado_por_
         # deriva»); quien encoló reintenta desde la fase 1 con lo vigente.
-        # Los scores por pareja siguen siendo hechos válidos (pair_absolute),
+        # Los scores por pareja siguen siendo hechos válidos (absolutos),
         # pero un conjunto preparado sobre una generación anterior NO puede
         # retirar punteros de un feed más nuevo.
         vigente = (

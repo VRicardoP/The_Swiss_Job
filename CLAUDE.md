@@ -67,7 +67,7 @@
   con cero filas en toda su vida)
 - **Core**: paquete `jobhunt_core/` — API v1 FastAPI (`core-api`, puerto 8003 en
   local) y Celery con **beat embebido** (`-B`). La agenda es `beat_schedule` en
-  `jobhunt_core/celery_app.py` (15 entradas fijas y 1 condicional; la
+  `jobhunt_core/celery_app.py` (14 entradas fijas y 1 condicional; la
   traducción de títulos salió del beat el 2026-12-16). Lo que no se ve leyéndola:
   `saved-searches-run-due` sólo entra con `CORE_SAVED_SEARCH_EXECUTION_ENABLED`
   (`False` por defecto, `'true'` en producción). Orden de las citas diarias: fusión de
@@ -75,7 +75,7 @@
   si a las 01:20 sigue) → archivado y cierre de desaparecidas 05:35 → purga
   FÍSICA de archivadas 05:50 (`vacancy_purge.py`; `CORE_VACANCY_PURGE_MODE`: `dry_run` por
   defecto, **`on` en producción** desde el 2026-12-15, igual que los filtros de
-  admisión, `CORE_ADMISSION_FILTERS_ENABLED`) → materialización 06:15 →
+  admisión, `CORE_ADMISSION_FILTERS_ENABLED`) →
   retención 06:40. La salud de la cosecha publica SIEMPRE el
   censo del parque, porque `alertas: []` sobre un parque medio invisible se leía
   como cosecha sana. Migraciones propias vía `core-migrate`; la cabeza al
@@ -92,9 +92,10 @@
   `jobhunt_shadow` ni el proyector. Lo único que sobrevive es el handler
   `jobhunt_core/harvest/providers/legacy_shadow.py`, que resuelve la identidad de las encarnaciones
   `legacy:*` que quedan en el corpus, y caduca con ellas (COTAS, ~enero 2027)
-- **Matching activo: sólo `cosine-baseline:v1`** (2026-11-26). La híbrida v4, que
-  no pasó su gate, se desactivó con `python -m jobhunt_core.policy_ctl declare`,
-  que es la única autoridad de activación
+- **Matching: sólo existe `cosine-baseline:v1`.** El código de las híbridas RRF, el
+  rerank y el cross-encoder se retiró (DT-151 R-15); sus filas en `scoring_policies`
+  se conservan y ni se evalúan ni se activan. `python -m jobhunt_core.policy_ctl
+  declare` es la única autoridad de activación
 - **«AI Job Match» es la ventana del PORTFOLIO** (`/home/lothar/Public/ReactPortfolio`, tres repos git
   distintos; frontend en Cloudflare Pages desde GitHub), no la `/match` de SwissJob. Lee el mismo
   feed del core. El título en inglés llega del core (`title_en`) y el resumen se sirve desde
@@ -592,12 +593,12 @@ cd backend && ../.venv/bin/python -m pytest tests/ -q -p no:cacheprovider  # con
 # de desarrollo no monta: añade `-v "$PWD:/repo" -w /repo` o sus 3 casos fallan
 # por `FileNotFoundError`, no por una regresión.
 # OJO 4 — desde DT-148 B5 el perfil dev monta ADEMÁS `./tools` (solo lectura).
-# `dev_eval.py` y `train_cross_encoder.py` salieron del paquete para no viajar
-# en la imagen de producción, pero dos tests del núcleo dependen de `dev_eval`
+# `dev_eval.py` salió del paquete para no viajar en la imagen de producción,
+# pero dos tests del núcleo dependen de `dev_eval`
 # (es el instrumento de medida del gate de matching) y lo alcanzan por
 # `jobhunt_core/tests/dev_tools.py`. Sin el montaje, esos dos NO se recogen.
 docker compose -f docker-compose.yml -f docker-compose.dev.yml \
-  run --rm core-migrate python -m pytest jobhunt_core/tests tools/core/tests
+  run --rm core-migrate python -m pytest jobhunt_core/tests
 
 # Linting — ruff FIJADO a 0.15.14 en CI: subir la versión es una decisión, no un
 # accidente. OJO al orden si tocas ambos: formatear parte firmas largas y deja los
@@ -659,9 +660,9 @@ jobhunt_core/        # EL MOTOR. Cosecha, matching, dedup, catálogo y entrega
                      #   swiss_schools_*) + runner + sink; kill-switch de
                      #   bloqueos (403/429/503, también los que cortan un barrido
                      #   parcial: DT-148 A2) y `SoftBlocked` para el 200 con desafío
-  matching.py        #   ~2.750 LOC, único fichero con mantenibilidad C: diez
-                     #   responsabilidades (recetas, léxicos, candidatos, cross-encoder,
-                     #   políticas, exclusiones, evaluación, feed, estado). DT-148 D1
+  matching.py        #   ~1.390 LOC: políticas, candidatos, exclusiones, evaluación,
+                     #   feed y estado. Sólo evalúa coseno; DT-151 R-15 retiró las
+                     #   híbridas y el cross-encoder. DT-148 D1
   dedup.py           #   3 brazos detectan; sólo se FUSIONA la regla exacta
                      #   (mismo texto y ubicación): `merged_into` + `merge_log`
   archive.py         #   archiva a 120 días y cierra lo que desaparece de un portal

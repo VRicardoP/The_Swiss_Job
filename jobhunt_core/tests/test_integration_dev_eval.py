@@ -1,8 +1,6 @@
 """Evaluador canónico de desarrollo — feed COHERENTE de una sola ejecución.
 
-Revisión externa 2026-09-03 (P1): eval_key no lleva generación del corpus,
-RRF/rerank persisten rangos relativos, ON CONFLICT DO NOTHING conserva scores
-viejos ⇒ el almacén append-only es una UNIÓN de generaciones que ninguna
+Revisión externa 2026-09-03 (P1): eval_key no lleva generación del corpus ⇒ el almacén append-only es una UNIÓN de generaciones que ninguna
 ejecución produjo (feed 1800→1814). Estas regresiones fijan que la medición
 usa compute_policy_feed (cálculo directo, sin persistir) con la semántica del
 feed canónico (dismissed incluido) y manifiesto reproducible. Ejecutar vía
@@ -46,6 +44,10 @@ TITULOS = [
 ]
 
 
+SHADOW_POLICY_NAME = "cosine-shadow"
+SHADOW_POLICY_WEIGHTS = {"algorithm": "cosine"}
+
+
 def _judgments_file(lineas):
     f = tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8")
     f.write("".join(f"{ln}\n" for ln in lineas))
@@ -58,9 +60,9 @@ def _shadow_policy(factory, created, version="v4"):
         async with factory() as s:
             polid = await matching.ensure_policy(
                 s,
-                matching.HYBRID_POLICY_NAME,
+                SHADOW_POLICY_NAME,
                 version,
-                weights=matching.HYBRID4_POLICY_WEIGHTS,
+                weights=SHADOW_POLICY_WEIGHTS,
                 active=False,
             )
             created["policies"].append(polid)
@@ -130,9 +132,9 @@ def _compute(
 
 
 def test_el_feed_de_medicion_es_de_una_sola_ejecucion(db):  # noqa: F811  (la fixture, no una redefinición)
-    """El almacén conserva la unión histórica (limit+1 filas, rangos de G1);
-    la medición NO puede leerlo: compute_policy_feed devuelve exactamente la
-    ejecución de AHORA — tamaño objetivo, rangos actuales, determinista."""
+    """El almacén conserva la unión histórica (limit+1 filas); la medición NO
+    puede leerlo: compute_policy_feed devuelve exactamente la ejecución de
+    AHORA — tamaño objetivo, orden actual, determinista."""
     factory, created = db
     pid, mid, _, vacs = _setup(
         factory,
@@ -143,18 +145,9 @@ def test_el_feed_de_medicion_es_de_una_sola_ejecucion(db):  # noqa: F811  (la fi
     polid = _shadow_policy(factory, created)
     K = len(TITULOS)
 
-    # G1: ejecución completa persistida (SOMBRA: una relativa ya no puede
-    # mover el feed — valla Fase 1 del cierre definitivo).
+    # G1: ejecución completa persistida en SOMBRA.
     assert _evaluate_shadow(factory, pid, mid, polid, limit=K)["evaluated"] == K
-    g1 = _rows(
-        factory,
-        "SELECT vacancy_id, (scores->>'semantic_rank')::int AS sr "
-        "FROM match_evaluations WHERE profile_id = :p AND "
-        "scoring_policy_id = :sp",
-        p=pid,
-        sp=polid,
-    )
-    top1_g1 = next(r.vacancy_id for r in g1 if r.sr == 1)
+    top1_g1 = _compute(factory, pid, mid, polid, limit=K)["rows"][0]["vacancy_id"]
 
     # Cambio de corpus: una oferta NUEVA pegada al vector del perfil.
     async def sink_offer():
@@ -206,25 +199,19 @@ def test_el_feed_de_medicion_es_de_una_sola_ejecucion(db):  # noqa: F811  (la fi
     assert _evaluate_shadow(factory, pid, mid, polid, limit=K)["evaluated"] == K
     union = _rows(
         factory,
-        "SELECT vacancy_id, (scores->>'semantic_rank')::int AS sr "
-        "FROM match_evaluations WHERE profile_id = :p AND "
-        "scoring_policy_id = :sp",
+        "SELECT vacancy_id FROM match_evaluations "
+        "WHERE profile_id = :p AND scoring_policy_id = :sp",
         p=pid,
         sp=polid,
     )
-    # El DEFECTO del almacén, documentado: limit+1 filas vigentes y el rango
-    # de G1 conservado para el viejo top-1 (ON CONFLICT DO NOTHING).
-    assert len(union) == K + 1
-    assert next(r.sr for r in union if r.vacancy_id == top1_g1) == 1
+    assert len(union) == K + 1  # el DEFECTO del almacén: ninguna ejecución dio K+1
 
-    # La MEDICIÓN: cálculo directo — tamaño objetivo, rangos de G2.
+    # La MEDICIÓN: cálculo directo — tamaño objetivo, orden de G2.
     r = _compute(factory, pid, mid, polid, limit=K)
     assert r["status"] == "ok" and len(r["rows"]) == K
-    por_vac = {f["vacancy_id"]: f for f in r["rows"]}
-    assert top1_g1 in por_vac, "el viejo top-1 sigue en el corpus"
-    assert por_vac[top1_g1]["score_parts"]["semantic_rank"] == 2, (
-        "el cálculo directo debe reflejar el rango ACTUAL, no el de G1"
-    )
+    orden = [f["vacancy_id"] for f in r["rows"]]
+    assert orden[0] not in vacs.values(), "la oferta nueva encabeza el feed actual"
+    assert orden[1] == top1_g1, "el viejo top-1 pasa a segundo"
     # determinista: dos ejecuciones, mismas filas
     assert _compute(factory, pid, mid, polid, limit=K)["rows"] == r["rows"]
 
@@ -300,7 +287,7 @@ def _cosine2_policy(factory, created):
 def test_promover_y_rollback_conservan_el_feed(db):  # noqa: F811  (la fixture, no una redefinición)
     """El mismo conjunto y orden que mide el desarrollo es el que sirve el
     feed al promover; el rollback restaura exactamente el anterior. La
-    candidata es ABSOLUTA (una relativa ya no puede ser canónica)."""
+    candidata también es coseno."""
     factory, created = db
     pid, mid, cosine_id, _ = _setup(factory, created, TITULOS)
     assert _evaluate(factory, pid, mid, cosine_id)["moved_current"] is True
@@ -328,48 +315,29 @@ def test_promover_y_rollback_conservan_el_feed(db):  # noqa: F811  (la fixture, 
     assert _feed_actual(factory, pid) == feed_cosine
 
 
-# --------------------------------- Fase 1 cierre definitivo: pair_absolute
+# --------------------------------- Fase 1 cierre definitivo: valla del feed
 
 
-def test_una_politica_relativa_no_puede_ser_canonica(db):  # noqa: F811  (la fixture, no una redefinición)
-    """G1→corpus nuevo→G2 deja en el almacén una mezcla que la materialización
-    de una política RELATIVA (RRF) serviría (winners recupera filas con rangos
-    de G1). El sistema debe RECHAZAR la canonicidad de una relativa — en la
-    declaración y sin importar el estado previo."""
-    factory, created = db
-    pid, mid, cosine_id, _ = _setup(factory, created, TITULOS)
-    polid = _shadow_policy(factory, created)  # hybrid-rrf v4: RELATIVA
-
-    async def go():
-        async with factory() as s:
-            # canónica relativa en solitario: rechazada
-            with pytest.raises(ValueError, match="RELATIVO"):
-                await matching.declare_active_policies(s, [polid])
-            await s.rollback()
-            # relativa DETRÁS de una absoluta canónica: permitida (sombra)
-            await matching.declare_active_policies(s, [cosine_id, polid])
-            await s.commit()
-
-    asyncio.run(go())
-
-
-def test_valla_final_rechaza_mover_feed_con_relativa(db):  # noqa: F811  (la fixture, no una redefinición)
-    """Aun si un bypass activa una relativa en solitario (SQL directo, sin la
+def test_valla_final_rechaza_mover_feed_con_algoritmo_retirado(db):  # noqa: F811  (la fixture, no una redefinición)
+    """Aun si un bypass activa una política retirada (SQL directo, sin la
     autoridad), evaluate_profile(move_current=True) falla CERRADO antes de
     tocar profile_vacancy_state."""
     factory, created = db
     pid, mid, cosine_id, _ = _setup(factory, created, TITULOS)
     assert _evaluate(factory, pid, mid, cosine_id)["moved_current"] is True
     antes = _feed_actual(factory, pid)
-    polid = _shadow_policy(factory, created)
 
     async def bypass_y_evaluar():
         async with factory() as s:
+            polid = await matching.ensure_policy(
+                s, "xenc-mmarco", "v1", weights={"algorithm": "cross_encoder"}
+            )
+            created["policies"].append(polid)
             await s.execute(
                 sa.text("UPDATE scoring_policies SET active = (id = :v)"), {"v": polid}
             )
             await s.commit()
-        with pytest.raises(ValueError, match="RELATIVO"):
+        with pytest.raises(ValueError, match="no soportado"):
             await matching.evaluate_profile(factory, pid, mid, polid, move_current=True)
         async with factory() as s:  # restaurar activación para el teardown
             await matching.declare_active_policies(s, [cosine_id])
@@ -379,15 +347,15 @@ def test_valla_final_rechaza_mover_feed_con_relativa(db):  # noqa: F811  (la fix
     assert _feed_actual(factory, pid) == antes  # el feed no se tocó
 
 
-def test_la_sombra_relativa_sigue_permitida(db):  # noqa: F811  (la fixture, no una redefinición)
-    """RRF puede seguir calculándose y midiéndose en sombra sin mover feed."""
+def test_la_sombra_no_mueve_el_feed(db):  # noqa: F811  (la fixture, no una redefinición)
+    """Una política no canónica se calcula y se registra sin mover el feed."""
     factory, created = db
     pid, mid, cosine_id, _ = _setup(factory, created, TITULOS)
     assert _evaluate(factory, pid, mid, cosine_id)["moved_current"] is True
     antes = _feed_actual(factory, pid)
     polid = _shadow_policy(factory, created)
     r = _evaluate_shadow(factory, pid, mid, polid)
-    assert r["status"] == "ok" and r["evaluated"] > 0
+    assert r["status"] == "ok" and r["evaluated"] == r["new_evals"] == len(TITULOS)
     assert r["moved_current"] is False
     assert _compute(factory, pid, mid, polid)["rows"]
     assert _feed_actual(factory, pid) == antes
@@ -460,20 +428,20 @@ def test_el_evaluador_usa_la_formula_del_gate_no_la_lineal(db):  # noqa: F811  (
     # primera pasada para conocer el orden actual (determinista)
     sonda = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{list(vacs.values())[0]},1"]),
     )
     top = [f["vacancy_id"] for f in sonda["payload"]["profiles"]["P1"]["top10"]]
     j = [f"P1,{top[0]},2", f"P1,{top[1]},1", f"P1,{top[2]},0"]
-    out = _run_eval(factory, "hybrid-rrf:v4", {"P1": pid}, _judgments_file(j))
+    out = _run_eval(factory, "cosine-shadow:v4", {"P1": pid}, _judgments_file(j))
     r = out["payload"]["profiles"]["P1"]
     dcg_gate = 3 / math.log2(2) + 1 / math.log2(3)
     assert r["dcg"] == round(dcg_gate, 6)
     assert r["ndcg10"] == 1.0
     dcg_lineal = 2 / math.log2(2) + 1 / math.log2(3)
     assert round(dcg_lineal, 6) != r["dcg"]
-    assert out["payload"]["recipe"] == matching.HYBRID4_POLICY_WEIGHTS
+    assert out["payload"]["recipe"] == SHADOW_POLICY_WEIGHTS
     assert out["payload"]["corpus_generation"] is not None
 
 
@@ -482,7 +450,7 @@ def test_idcg_cero_es_no_medible_jamas_verde(db):  # noqa: F811  (la fixture, no
     pid, mid, _, vacs = _setup(factory, created, TITULOS[:2])
     _shadow_policy(factory, created)
     j = [f"P1,{v},0" for v in list(vacs.values())[:2]]
-    out = _run_eval(factory, "hybrid-rrf:v4", {"P1": pid}, _judgments_file(j))
+    out = _run_eval(factory, "cosine-shadow:v4", {"P1": pid}, _judgments_file(j))
     r = out["payload"]["profiles"]["P1"]
     assert r["no_medible"] is True and r["ndcg10"] == 0.0
     assert r["causa_no_medible"]
@@ -496,25 +464,25 @@ def test_fallos_cerrados_del_evaluador(db):  # noqa: F811  (la fixture, no una r
     with pytest.raises(ValueError, match="ambiguo"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             _judgments_file([f"P1,{v},2", f"P1,{v},1"]),
         )
     with pytest.raises(ValueError, match="inexistentes"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             _judgments_file(["P1,00000000-0000-0000-0000-000000000000,1"]),
         )
     with pytest.raises(ValueError, match="inexistente"):
         _run_eval(
-            factory, "hybrid-rrf:v99x", {"P1": pid}, _judgments_file([f"P1,{v},1"])
+            factory, "cosine-shadow:v99x", {"P1": pid}, _judgments_file([f"P1,{v},1"])
         )
     # perfil sin vector → no medible, jamás un feed vacío en silencio
     with pytest.raises(ValueError, match="no medible"):
         _run_eval(
-            factory, "hybrid-rrf:v4", {"PX": str(uuid.uuid4())}, _judgments_file([])
+            factory, "cosine-shadow:v4", {"PX": str(uuid.uuid4())}, _judgments_file([])
         )
     # unsure malformado: raíz lista, valor no-lista, elemento escalar, solape
     for contenido in (["a"], {"P1": "no-lista"}, {"P1": [123]}, {"P1": [v]}):
@@ -526,7 +494,7 @@ def test_fallos_cerrados_del_evaluador(db):  # noqa: F811  (la fixture, no una r
         with pytest.raises(ValueError):
             _run_eval(
                 factory,
-                "hybrid-rrf:v4",
+                "cosine-shadow:v4",
                 {"P1": pid},
                 _judgments_file([f"P1,{v},1"]),
                 unsure=f.name,
@@ -543,7 +511,7 @@ def test_release_desconocida_es_error_en_operacion(db):  # noqa: F811  (la fixtu
             with pytest.raises(ValueError, match="RELEASE_SHA"):
                 await dev_eval.evaluate_dev(
                     s,
-                    "hybrid-rrf:v4",
+                    "cosine-shadow:v4",
                     {"P1": pid},
                     _judgments_file([f"P1,{list(vacs.values())[0]},1"]),
                 )
@@ -561,8 +529,8 @@ def test_el_payload_es_determinista_y_sellado(db):  # noqa: F811  (la fixture, n
     pid, mid, _, vacs = _setup(factory, created, TITULOS[:3])
     _shadow_policy(factory, created)
     j = _judgments_file([f"P1,{list(vacs.values())[0]},2"])
-    a = _run_eval(factory, "hybrid-rrf:v4", {"P1": pid}, j)
-    b = _run_eval(factory, "hybrid-rrf:v4", {"P1": pid}, j)
+    a = _run_eval(factory, "cosine-shadow:v4", {"P1": pid}, j)
+    b = _run_eval(factory, "cosine-shadow:v4", {"P1": pid}, j)
     assert a["payload"] == b["payload"]
     assert a["payload_sha256"] == b["payload_sha256"]
     assert "generated_at" not in a["payload"]
@@ -580,7 +548,7 @@ def test_top10_sin_cobertura_es_inelegible_no_relevancia_cero(db):  # noqa: F811
     _shadow_policy(factory, created)
     sonda = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{list(vacs.values())[0]},1"]),
     )
@@ -589,7 +557,7 @@ def test_top10_sin_cobertura_es_inelegible_no_relevancia_cero(db):  # noqa: F811
     # cobertura parcial + contrato estricto ⇒ INELEGIBLE, ndcg None
     out = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{top[0]},2"]),
         allow_uncovered=False,
@@ -601,7 +569,7 @@ def test_top10_sin_cobertura_es_inelegible_no_relevancia_cero(db):  # noqa: F811
     # cobertura completa ⇒ elegible con nDCG
     out2 = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{v},1" for v in top]),
         allow_uncovered=False,
@@ -634,7 +602,7 @@ def test_el_examen_queda_ligado_a_su_universo(db):  # noqa: F811  (la fixture, n
 
     sonda = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{list(vacs.values())[0]},1"]),
     )
@@ -644,7 +612,7 @@ def test_el_examen_queda_ligado_a_su_universo(db):  # noqa: F811  (la fixture, n
     # examen ligado al universo, sin deriva: elegible (envoltorio COMPLETO)
     out = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         juicios,
         allow_uncovered=False,
@@ -701,7 +669,7 @@ def test_el_examen_queda_ligado_a_su_universo(db):  # noqa: F811  (la fixture, n
     with pytest.raises(ValueError, match="deriv"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             juicios,
             allow_uncovered=False,
@@ -720,7 +688,7 @@ def test_pool_ciego_es_union_determinista_de_topk(db):  # noqa: F811  (la fixtur
                 s,
                 {"P1": pid},
                 "cosine:v1",
-                "hybrid-rrf:v4",
+                "cosine-shadow:v4",
                 judgments_path=_judgments_file(
                     [f"P1,{vacs['python backend developer']},1"]
                 ),
@@ -759,7 +727,7 @@ def test_el_universo_detecta_retirada_revision_y_adulteracion(db):  # noqa: F811
     _shadow_policy(factory, created)
     sonda = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{list(vacs.values())[0]},1"]),
     )
@@ -770,7 +738,7 @@ def test_el_universo_detecta_retirada_revision_y_adulteracion(db):  # noqa: F811
     # sano: elegible
     out = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         juicios,
         allow_uncovered=False,
@@ -798,7 +766,7 @@ def test_el_universo_detecta_retirada_revision_y_adulteracion(db):  # noqa: F811
     with pytest.raises(ValueError, match="universo"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             juicios,
             allow_uncovered=False,
@@ -838,7 +806,7 @@ def test_el_universo_detecta_retirada_revision_y_adulteracion(db):  # noqa: F811
     with pytest.raises(ValueError, match="revisi"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             juicios,
             allow_uncovered=False,
@@ -851,7 +819,7 @@ def test_el_universo_detecta_retirada_revision_y_adulteracion(db):  # noqa: F811
     with pytest.raises(ValueError, match="sha|SHA"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             juicios,
             allow_uncovered=False,
@@ -861,7 +829,7 @@ def test_el_universo_detecta_retirada_revision_y_adulteracion(db):  # noqa: F811
     with pytest.raises(ValueError, match="sha|SHA"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             juicios,
             allow_uncovered=False,
@@ -881,7 +849,7 @@ def test_el_pool_ciego_rechaza_deriva_del_sello(db):  # noqa: F811  (la fixture,
                 s,
                 {"P1": pid},
                 "cosine:v1",
-                "hybrid-rrf:v4",
+                "cosine-shadow:v4",
                 universe=universe,
                 k=3,
                 allow_unknown_release=True,
@@ -933,7 +901,7 @@ def test_cli_extremo_a_extremo_con_el_mismo_sello(
                 "--baseline",
                 "cosine:v1",
                 "--candidate",
-                "hybrid-rrf:v4",
+                "cosine-shadow:v4",
                 "--universe",
                 uni,
                 "--k",
@@ -948,7 +916,7 @@ def test_cli_extremo_a_extremo_con_el_mismo_sello(
     # cobertura completa del top y evaluación LIGADA al sello
     sonda = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{list(vacs.values())[0]},1"]),
     )
@@ -959,7 +927,7 @@ def test_cli_extremo_a_extremo_con_el_mismo_sello(
             [
                 "evaluate",
                 "--policy",
-                "hybrid-rrf:v4",
+                "cosine-shadow:v4",
                 "--judgments",
                 juicios,
                 "--universe",
@@ -984,7 +952,7 @@ def test_el_sello_detecta_deriva_de_generacion_sin_cambio_de_identidades(db):  #
     _shadow_policy(factory, created)
     sonda = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         _judgments_file([f"P1,{list(vacs.values())[0]},1"]),
     )
@@ -995,7 +963,7 @@ def test_el_sello_detecta_deriva_de_generacion_sin_cambio_de_identidades(db):  #
     # sano: elegible
     out = _run_eval(
         factory,
-        "hybrid-rrf:v4",
+        "cosine-shadow:v4",
         {"P1": pid},
         juicios,
         allow_uncovered=False,
@@ -1018,7 +986,7 @@ def test_el_sello_detecta_deriva_de_generacion_sin_cambio_de_identidades(db):  #
     with pytest.raises(ValueError, match="generaci"):
         _run_eval(
             factory,
-            "hybrid-rrf:v4",
+            "cosine-shadow:v4",
             {"P1": pid},
             juicios,
             allow_uncovered=False,
@@ -1042,7 +1010,7 @@ def test_pool_con_universo_restringido_rellena_el_top_k(db):  # noqa: F811  (la 
                 s,
                 {"P1": pid},
                 "cosine:v1",
-                "hybrid-rrf:v4",
+                "cosine-shadow:v4",
                 k=3,
                 allow_unknown_release=True,
                 exclude_vacancy_ids=excl,

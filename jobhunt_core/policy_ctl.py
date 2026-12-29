@@ -3,7 +3,7 @@
 Uso (dentro del contenedor del core):
 
     python -m jobhunt_core.policy_ctl status
-    python -m jobhunt_core.policy_ctl declare cosine-baseline:v1 hybrid-rrf:v4
+    python -m jobhunt_core.policy_ctl declare cosine-baseline:v1
 
 `declare` recibe el conjunto EXACTO deseado (name:version), lo resuelve a ids
 del catálogo bootstrapeado y lo aplica en UNA transacción vía
