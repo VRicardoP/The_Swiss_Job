@@ -17,7 +17,7 @@ repositorio es público. Aquí sólo figura su índice (§9).
 
 **Estado al 2026-12-29:** ejecutada. Los puntos con el título tachado están
 cerrados y en producción (frontend `point5-28fa9a1`; BFF y núcleo, posteriores: ver R-50 y R-15). Abiertos:
-R-58, R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
+R-39, R-42 y R-47 (sólo su parte [P]), R-43, R-49,
 R-51, R-55, R-57 y los `S-nn` que el índice no da por cerrados. Casi todo
 espera una decisión del propietario.
 
@@ -414,7 +414,9 @@ esencial, más lo que añade esta revisión:
 
 ### 3 · Núcleo — matching, datos y migraciones
 
-#### R-58 · La cosecha se presenta como Chrome 131 en 21 fuentes — MEDIA [P]
+#### ~~R-58~~ · La cosecha se presenta como Chrome 131 en 21 fuentes
+
+> **CERRADO 2026-12-29 por decisión del propietario** — PR #128. Las fuentes que funcionan siguen presentándose igual y sólo cambiaría la que lo necesitara. Ninguna lo necesita: el nombre propio no evita los 403 de ZIS e ISB. No se cambió código, sólo los comentarios falsos.
 
 - **Qué:** `browser_headers.py` envía el `User-Agent` y las cabeceras `Sec-*` de
   Chrome 131. Los comentarios que lo negaban se corrigieron el 2026-12-29.
@@ -442,16 +444,10 @@ esencial, más lo que añade esta revisión:
   entero con sus parámetros de producción, sin guardar nada y sin ningún bloqueo.
   Es un solo barrido por fuente. Irishjobs no entra: envía el nombre por defecto
   de httpx.
-- **Decisión del propietario (2026-12-29):** cambiar sólo si no bloquea ninguna
-  fuente que funcione. ISP no lo cumple, así que **no se cambió**. Queda por
-  decidir si se cambia en las demás y qué se hace con ISP.
-- **Cómo abordarlo si se aprueba:** cambia las cabeceras en `browser_headers.py`,
-  único punto común (sgis y schoolspring lo reciben a través de
-  `native_swiss_schools`). Conserva `Accept` y `Accept-Language`. Tras desplegar,
-  vigila los bloqueos de todas las fuentes 48 h.
 - **No hagas:** añadir más señas de navegador ni reintentar para pasar el desafío.
 - **Jobgether queda fuera:** ver COTAS. Exige pedir permiso al portal.
-- **Hecho cuando:** está decidido qué identidad usa cada fuente y aplicado.
+- **Se reabre si:** un portal que funciona empieza a rechazarnos y acepta el nombre
+  propio en varias cosechas alternadas. Las cabeceras viven en `browser_headers.py`.
 
 #### ~~R-15~~ · Unas 1.800 líneas sólo sirven a políticas de matching inactivas
 

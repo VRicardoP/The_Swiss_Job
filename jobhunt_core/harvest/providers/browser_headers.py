@@ -3,8 +3,8 @@
 These headers present the harvest as Chrome 131, which it is not. Signing as
 `SwissJobHunter/1.0` was measured on 2026-12-29 (R-58 of DT-151): every other
 working source accepted it, but ISP's Workday answered 429 to 5 of 6 requests
-against 0 of 6 with these headers. Which identity to use is the owner's
-decision; do not add more browser traits to get past a block.
+against 0 of 6 with these headers. The owner decided to keep
+them for the sources that work; do not add more browser traits to get past a block.
 
 Accept-Encoding is deliberately absent: httpx negotiates the codecs it can
 actually decompress.
