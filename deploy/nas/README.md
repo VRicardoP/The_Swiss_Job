@@ -52,10 +52,3 @@ sincronización las omite y avisa de que están:
 
 `swissjob-redis-core-r5`, el Redis del núcleo, sólo está definido en
 `rehearsal-r5.yml` (servicio `redis-core`).
-
-## Qué NO es esto
-
-No es el `docker-compose.qnap.yml` del repo: aquél es la fuente de la que se
-generaron estos, y desde entonces han divergido (etiquetas de imagen por
-servicio, redes con nombre de proyecto, límites). Este directorio es **lo que
-corre**; `qnap.yml` es **lo que se diseñó**. Cuando difieran, manda éste.

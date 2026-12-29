@@ -99,7 +99,6 @@ SWISSJOB_RUNTIME_FILES = (
     "backend/Dockerfile",
     "backend/Dockerfile.prod",
     "docker-compose.yml",
-    "docker-compose.qnap.yml",
     "deploy/nas/containerstation-swissjob.yml",
     "deploy/nas/rehearsal-r5.yml",
     "deploy/nas/swissjob.configured.yml",

@@ -947,7 +947,7 @@ push no hay despliegue, y el despliegue no espera al CI.
 
 #### ~~R-50~~ · Ficheros, composes y scripts que ya no hacen nada — BAJA
 
-> **CERRADO 2026-12-29** — PR #124. Tres se conservan porque sí tienen uso: `deploy/nas/rehearsal-r5.yml` (define `redis-core`, vivo), `docker-compose.qnap.yml` (lo monta `docker-compose.yml`) y `PROMPT_AUDITORIA.md` (lanza el contrato de `INVARIANTES.md`). Las transformaciones de un solo uso de `deploy_nas.sh` siguen: las exige `check_source_ownership.py`.
+> **CERRADO 2026-12-29** — PR #124. `docker-compose.qnap.yml` se retiró después, con su montaje en `docker-compose.yml`. Dos se conservan porque sí tienen uso: `deploy/nas/rehearsal-r5.yml` (define `redis-core`, vivo) y `PROMPT_AUDITORIA.md` (lanza el contrato de `INVARIANTES.md`). Las transformaciones de un solo uso de `deploy_nas.sh` siguen: las exige `check_source_ownership.py`.
 
 - Sin ninguna referencia: `audit-fixes-20260923/`, `HALLAZGOS.md`,
   `AUDITORIA-2026-09-27.md`, `PROMPT_AUDITORIA.md`,
@@ -1082,7 +1082,7 @@ errores) y `DT148_RELEVO.md`.
 |---|---|---|---|
 | S-01 | Alta de cuentas del BFF y límites de los endpoints que gastan cuota de IA | ALTA | **Cerrado 2026-12-29** (PR #122) |
 | S-02 | Historial del backend del Portfolio | ALTA | Cerrado 2026-12-29: reescrito |
-| S-03 | Composes versionados de la raíz fuera del guard | MEDIA | Retirados dos (PR #124); queda `docker-compose.qnap.yml`, que exige tocar `docker-compose.yml` **[P]** |
+| S-03 | Composes versionados de la raíz fuera del guard | MEDIA | **Cerrado 2026-12-29**: retirados los tres |
 | S-04 | Puntos ciegos de `check_no_secrets.py` | MEDIA | **Cerrado 2026-12-29** (PR #117) |
 | S-05 | Aislamiento de red y de Redis entre aplicaciones en el NAS | MEDIA | **[P]** |
 | S-06 | Auditoría de dependencias en CI y versiones atrasadas | MEDIA | Versiones al día; el job de CI sigue siendo **[P]** |

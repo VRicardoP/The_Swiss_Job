@@ -170,8 +170,8 @@ curl -s localhost:8003/v1/ready    # {"release": "<sha>", "authoritative": true,
 SHA» se cumpliría entre `unknown`s sin significar nada (auditoría G9 P2-A/P2-B).
 
 `core-api` tiene además healthcheck de compose contra `/v1/ready` (sin él, la API
-estuvo dos días en 503 sin que nadie se enterara). `prod` y `qnap` **SÍ** lo tienen (comprobado el 2026-09-24); el que **no** lo
-tiene es `docker-compose.prebuilt.yml`.
+estuvo dos días en 503 sin que nadie se enterara). En el NAS lo
+define `deploy/nas/core.configured.yml`.
 
 ### La etiqueta del compose puede mentir — compruébalo (H16, 2026-09-24)
 

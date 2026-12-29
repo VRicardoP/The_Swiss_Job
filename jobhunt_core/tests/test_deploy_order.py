@@ -4,7 +4,7 @@ REGRESIÓN auditoría externa R2 P1-3. El defecto no vivía en el código sino e
 del único procedimiento ejecutable documentado: `docs/DEPLOY_NAS.md` mandaba **Recreate**
 en §5.3 y solo DESPUÉS, en §5.4, avisaba de que la canonización de identidad tiene que
 hacerse con los workers parados. `Recreate` autoarranca `worker` y `core-worker`
-(`restart: unless-stopped` en `docker-compose.qnap.yml`), y el propio documento afirma
+(`restart: unless-stopped`), y el propio documento afirma
 que una cosecha del código nuevo sobre identidades viejas causa a la vez pérdida
 silenciosa de ofertas y duplicación del corpus. El auditor lo reprodujo con un parser:
 
@@ -28,7 +28,15 @@ import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
 _DEPLOY_NAS = _REPO / "docs" / "DEPLOY_NAS.md"
-_QNAP = _REPO / "docker-compose.qnap.yml"
+
+# Escritores de la maniobra de §5, con los nombres que tenían en ese corte. El
+# compose que los definía se retiró el 2026-12-29.
+_ESCRITORES_DEL_CORTE = {
+    "swissjob-backend",
+    "swissjob-worker",
+    "swissjob-core-api",
+    "swissjob-core-worker",
+}
 
 # Los siete pasos de la secuencia única, en el orden que exige la maniobra: parar los
 # escritores → copia de seguridad → imagen cargada sin arrancar nada → las dos copias SQL
@@ -112,20 +120,8 @@ def test_el_cuerpo_de_la_secuencia_respeta_el_mismo_orden_que_sus_titulos():
     assert parar < dump < commit < canonizacion, (parar, dump, commit, canonizacion)
 
 
-def test_hay_que_parar_todos_los_escritores_que_el_compose_del_NAS_autoarranca():
-    """La lista de contenedores del Paso 1 no puede quedarse corta cuando el compose de
-    producción gane un servicio: cualquier contenedor con `restart: unless-stopped` que
-    escriba o proyecte tiene que aparecer, o el Recreate lo levantará solo."""
-    qnap = yaml.safe_load(_QNAP.read_text(encoding="utf-8"))
-    escritores = {
-        s["container_name"]
-        for nombre, s in qnap["services"].items()
-        if s.get("restart") == "unless-stopped"
-        # Lista explícita: `postgres`, `redis*` y `frontend` también autoarrancan, y
-        # parar el Postgres en mitad de la maniobra sería el error contrario.
-        and nombre in {"backend", "worker", "core-api", "core-worker"}
-    }
-    assert escritores, "el compose del NAS ya no declara escritores con autoarranque"
+def test_la_seccion_5_para_a_todos_los_escritores_del_corte():
+    """Un escritor que falte en el `docker stop` seguiría escribiendo durante la maniobra."""
     # Solo las líneas del comando, no toda §5: `swissjob-backend` aparece también en
     # `swissjob-backend.tar` y esa coincidencia daba por parado lo que nadie para.
     lineas = _seccion_5()
@@ -136,30 +132,28 @@ def test_hay_que_parar_todos_los_escritores_que_el_compose_del_NAS_autoarranca()
         for linea in lineas[inicio:]
         if linea.startswith(("docker stop", " ")) and "swissjob-" in linea
     )
-    faltan = sorted(c for c in escritores if c not in orden.split())
+    faltan = sorted(c for c in _ESCRITORES_DEL_CORTE if c not in orden.split())
     assert not faltan, f"el `docker stop` de §5 no incluye: {faltan}"
 
 
-@pytest.mark.parametrize("servicio", ["worker", "core-worker"])
-def test_el_compose_del_NAS_sigue_autoarrancando_los_escritores(servicio):
-    """La premisa del hallazgo, fijada: si algún día dejan de autoarrancar, la guarda de
-    arriba deja de proteger nada y hay que revisarla en vez de creerla."""
-    qnap = yaml.safe_load(_QNAP.read_text(encoding="utf-8"))
-    assert qnap["services"][servicio]["restart"] == "unless-stopped"
+def _servicios(compose: str) -> dict:
+    ruta = _REPO / "deploy" / "nas" / f"{compose}.configured.yml"
+    return yaml.safe_load(ruta.read_text(encoding="utf-8"))["services"]
 
 
-@pytest.mark.parametrize(
-    "relative",
-    [
-        "docker-compose.qnap.yml",
-        # `containerstation-swissjob.yml` ya no define backend ni worker desde el
-        # 2026-11-25 (eran definiciones muertas): se despliegan desde este otro.
-        "deploy/nas/swissjob.configured.yml",
-    ],
-)
-def test_api_y_worker_swissjob_comparten_una_imagen(relative):
-    compose = yaml.safe_load((_REPO / relative).read_text(encoding="utf-8"))
-    services = compose["services"]
+@pytest.mark.parametrize("compose", ["swissjob", "core"])
+def test_la_topologia_del_NAS_autoarranca_todos_sus_servicios(compose):
+    """Tras un reinicio del NAS nadie los levanta a mano."""
+    servicios = _servicios(compose)
+    assert servicios
+    sin_arranque = [
+        n for n, s in servicios.items() if s.get("restart") != "unless-stopped"
+    ]
+    assert not sin_arranque
+
+
+def test_api_y_worker_swissjob_comparten_una_imagen():
+    services = _servicios("swissjob")
     assert services["backend"]["image"] == services["worker"]["image"]
 
 
