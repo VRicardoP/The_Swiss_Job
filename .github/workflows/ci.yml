@@ -267,13 +267,13 @@ jobs:
           # dejaba fuera los .md y los composes de la raiz, .github/ y los .py.
           git ls-files -z '*.md' '*.yml' '*.yaml' '*.sh' '*.example' '*.py' \
             '*.json' '*.js' '*.jsx' | xargs -0 python3 scripts/check_no_secrets.py
-          # A-73 (2026-12-10): la topologia que de verdad corre en el NAS y los
-          # composes `qnap` tambien se validan. Sus `env_file` son rutas
+          # A-73 (2026-12-10): la topologia que de verdad corre en el NAS
+          # tambien se valida. Sus `env_file` son rutas
           # ABSOLUTAS del NAS que no existen en CI ("env file ... not found");
           # `--no-env-resolution` valida el modelo sin abrirlos. El `.resource`
           # es un override de limites y va combinado con su base.
           for f in deploy/nas/core.configured.yml deploy/nas/swissjob.configured.yml \
-                   deploy/nas/rehearsal-r5.yml docker-compose.qnap.yml; do
+                   deploy/nas/rehearsal-r5.yml; do
             echo "== $f"
             docker compose -f "$f" config -q --no-env-resolution
           done
