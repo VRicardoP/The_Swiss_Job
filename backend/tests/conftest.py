@@ -23,6 +23,8 @@ limiter.enabled = False
 # La suite declara su PROPIA línea base de enrutado al core; sin esto la hereda
 # del `.env` de quien ejecute, y el veredicto depende de la máquina.
 settings.CORE_PROFILE_SYNC_ENABLED = False
+# El registro está cerrado por defecto; la suite crea sus usuarios por él.
+settings.REGISTRATION_ENABLED = True
 # El calentamiento de fondo tampoco debe arrancar bajo pruebas: metería tráfico
 # al core desde un bucle que ninguna prueba controla.
 settings.FEED_WARMUP_ENABLED = False

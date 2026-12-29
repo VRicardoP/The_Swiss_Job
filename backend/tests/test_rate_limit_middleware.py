@@ -254,3 +254,41 @@ async def test_una_ruta_DECORADA_tambien_sobrevive_al_almacen_caido(
     # MEDIRLO para descubrirlo: el atributo estaba bien puesto y el
     # comportamiento no estaba.
     assert limiter._storage_dead is True, "debió marcar el almacén como muerto"
+
+
+@pytest.mark.parametrize(
+    "camino, cuerpo",
+    [
+        (
+            "/api/v1/profile/cv",
+            {"files": {"file": ("cv.pdf", b"", "application/pdf")}},
+        ),
+        (
+            "/api/v1/documents/generate",
+            {"json": {"job_hash": "a" * 32, "doc_type": "cv", "language": "en"}},
+        ),
+    ],
+)
+async def test_lo_que_gasta_cuota_de_ia_admite_tres_por_minuto(
+    limitador_activo, monkeypatch, client, camino, cuerpo
+):
+    from config import settings
+
+    # IP propia por caso: el bucket vive en Redis y sobrevive entre corridas.
+    monkeypatch.setattr(settings, "RATE_LIMIT_TRUST_PROXY", True)
+    headers = {"X-Forwarded-For": uuid.uuid4().hex}
+    alta = await client.post(
+        "/api/v1/auth/register",
+        headers=headers,
+        json={
+            "email": f"{uuid.uuid4().hex}@example.com",
+            "password": "SecureP@ss1",
+            "gdpr_consent": True,
+        },
+    )
+    headers["Authorization"] = f"Bearer {alta.json()['access_token']}"
+    codigos = [
+        (await client.post(camino, headers=headers, **cuerpo)).status_code
+        for _ in range(4)
+    ]
+    assert 429 not in codigos[:3] and codigos[3] == 429, codigos

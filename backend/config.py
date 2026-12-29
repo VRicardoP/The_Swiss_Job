@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     # el arranque muere si la contraseña de la base es de dev o una plantilla.
     # NO aparece en .env.prod.example a propósito.
     ALLOW_DEV_CREDENTIALS: bool = False
+    # Las altas son de operador: el registro público queda cerrado salvo que se
+    # abra a propósito. Varias cotas (parseo del CV en proceso, catálogo tras
+    # sesión, cuota de IA compartida) cuentan con que siga así.
+    REGISTRATION_ENABLED: bool = False
     APP_NAME: str = "SwissJobHunter"
 
     # Nivel de logging de la app (root). La app no fijaba nivel → los loggers
@@ -223,7 +227,6 @@ class Settings(BaseSettings):
     TEACHER_ALERT_INITIAL_LOOKBACK_DAYS: int = (
         7  # primera ejecución mira atrás esta ventana
     )
-    SCHEDULER_TEACHER_ALERT_INTERVAL_HOURS: int = 6
 
     # G3/P1-1 — marcas de agua de las tareas de notificación. `now()` de
     # Postgres es el INICIO de la transacción, así que una cosecha larga

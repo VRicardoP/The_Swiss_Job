@@ -31,6 +31,7 @@ from jobhunt_core.api.deps import (
     ensure_text_storable,
     error_404,
     get_session,
+    require_own_profile,
     require_scope,
 )
 from jobhunt_core.api.http_contract import (
@@ -483,14 +484,8 @@ async def list_vacancies(
     if exclude_dismissed_for is not None:
         # El catálogo es global y no sabe de perfiles; sin esto, una oferta que
         # el usuario descartó seguiría en sus ventanas de bolsas y búsqueda
-        # (#102). El perfil tiene que ser del consumidor: 404 si no, como en
-        # el feed, para no confirmar perfiles ajenos.
-        owner = await session.scalar(
-            sa.text("SELECT consumer_id FROM profiles WHERE id = :pid"),
-            {"pid": exclude_dismissed_for},
-        )
-        if owner is None or owner != principal.consumer_id:
-            raise error_404("perfil")
+        # (#102).
+        await require_own_profile(session, exclude_dismissed_for, principal)
         where.append(
             "NOT EXISTS (SELECT 1 FROM profile_vacancy_state ds "
             "WHERE ds.profile_id = :dismissed_for AND ds.vacancy_id = v.id "

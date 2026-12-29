@@ -862,3 +862,12 @@ def test_a_late_block_reaches_the_killswitch():
 
     result, _ = _fetch(handler=_feed_con_fallo_en(2, lambda: httpx.Response(500)))
     assert result.error and result.blocked_with is None  # un 500 no es un bloqueo
+
+
+def test_every_provider_has_its_handler_registration():
+    """R-14: la tabla de altas en caliente se enumera a mano y había derivado
+    del registro de providers (faltaban financejobs e irishjobs)."""
+    from jobhunt_core.harvest.providers import _PROVIDERS
+    from jobhunt_core.harvest.registry import _altas_exact_match
+
+    assert set(_PROVIDERS) - set(_altas_exact_match()) == set()

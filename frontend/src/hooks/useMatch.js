@@ -1,11 +1,22 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { matchApi } from "../config/api";
+
+// Lote del modo de respaldo (sin facetas): el recorrido completo del feed.
+export const LEGACY_FEED_LIMIT = 3000;
 
 // `q` (#101): con búsqueda, las facetas cuentan sólo lo que la casa.
 export function useMatchFacets(q = "") {
   return useQuery({
     queryKey: ["match-facets", { q }],
     queryFn: () => matchApi.getFacets({ q }),
+    // R-27: cada búsqueda es otra clave. Sin los datos previos, la pantalla
+    // perdía el buscador (y el foco) en cada pausa al teclear.
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -23,6 +34,15 @@ export function useMatchResults(
     queryFn: () =>
       matchApi.getResults({ limit, offset, category, q, translate: false }),
     enabled,
+    // Sólo dentro de la misma categoría (las ofertas de otra, bajo el título de
+    // la recién elegida, serían falsas) y del mismo modo: con una página de 50
+    // el respaldo calcularía agregados falsos.
+    placeholderData: (previous, previousQuery) => {
+      const before = previousQuery?.queryKey[1];
+      return before?.category === category && before.limit === limit
+        ? previous
+        : undefined;
+    },
   });
 }
 
@@ -51,10 +71,22 @@ export function conFeedbackAplicado(page, jobHash, feedback) {
   };
 }
 
+// R-26: quitar k ofertas corre la lista del servidor k posiciones, así que las
+// páginas cortas se vuelven a pedir: si no, «Next» (offset + 50) se salta k. El
+// respaldo de 3.000 filas no: contiene el feed entero, se pagina en cliente y
+// repetirlo por cada descarte es justo lo que evitó A-52.
+function invalidateShortPages(qc) {
+  qc.invalidateQueries({
+    queryKey: ["match-results"],
+    predicate: ({ queryKey }) => queryKey[1].limit < LEGACY_FEED_LIMIT,
+  });
+}
+
 function aplicarFeedback(qc, jobHash, feedback) {
   qc.setQueriesData({ queryKey: ["match-results"] }, (page) =>
     conFeedbackAplicado(page, jobHash, feedback),
   );
+  if (feedback === "thumbs_down") invalidateShortPages(qc);
   // Las facetas traen los contadores por categoría y Saved su propia lista:
   // esas sí se recalculan en el servidor.
   qc.invalidateQueries({ queryKey: ["match-facets"] });
@@ -145,6 +177,7 @@ export function useDismissals() {
         qc.setQueriesData({ queryKey: ["match-results"] }, (page) =>
           sinDescartadas(page, applied),
         );
+        invalidateShortPages(qc);
         qc.setQueriesData({ queryKey: ["jobs"] }, (data) =>
           sinDescartadasDeBusqueda(data, applied),
         );

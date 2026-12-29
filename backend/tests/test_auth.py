@@ -67,6 +67,43 @@ class TestRegister:
         assert response.status_code == 422
 
 
+class TestRegistrationSwitch:
+    def test_closed_by_default(self):
+        from config import Settings
+
+        assert Settings.model_fields["REGISTRATION_ENABLED"].default is False
+
+    async def test_closed_registration_refuses_new_accounts(
+        self, client: AsyncClient, db_session, monkeypatch
+    ):
+        from sqlalchemy import func, select
+
+        from config import settings
+        from models.user import User
+
+        monkeypatch.setattr(settings, "REGISTRATION_ENABLED", False)
+        response = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": random_email(),
+                "password": "SecureP@ss1",
+                "gdpr_consent": True,
+            },
+        )
+        assert response.status_code == 403
+        assert response.json()["detail"] == "Registration is disabled"
+        assert await db_session.scalar(select(func.count()).select_from(User)) == 0
+
+    async def test_status_is_public(self, client: AsyncClient, monkeypatch):
+        from config import settings
+
+        for enabled in (True, False):
+            monkeypatch.setattr(settings, "REGISTRATION_ENABLED", enabled)
+            response = await client.get("/api/v1/auth/registration")
+            assert response.status_code == 200
+            assert response.json() == {"enabled": enabled}
+
+
 class TestLogin:
     async def test_login_success(self, client: AsyncClient):
         email = random_email()

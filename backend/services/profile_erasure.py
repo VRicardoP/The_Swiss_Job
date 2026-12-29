@@ -148,15 +148,56 @@ async def drain_erasures(session_factory=async_session):
     return len(ids)
 
 
+class ErasureIdentityConflict(ValueError):
+    """The receipt names another core profile than the one linked to the user."""
+
+
+async def _apply_receipt(session_factory, uid, pid, erased_at) -> int:
+    """Purge the local copy of one receipt. Returns how many accounts it deleted."""
+    from sqlalchemy import delete
+
+    from models.integration_inbox import IntegrationInbox
+    from models.jobhunt_profile_map import JobhuntProfileMap
+    from models.user import User
+
+    async with session_factory() as db:
+        user = (
+            await db.execute(select(User).where(User.id == uid).with_for_update())
+        ).scalar_one_or_none()
+        bound = await db.scalar(
+            select(JobhuntProfileMap.core_profile_id).where(
+                JobhuntProfileMap.user_id == uid
+            )
+        )
+        if bound is not None and bound != pid:
+            raise ErasureIdentityConflict("erasure_identity_conflict")
+        await queue_erasure(db, uid, pid)
+        await db.execute(
+            delete(IntegrationInbox).where(IntegrationInbox.subject_profile_id == pid)
+        )
+        if user is not None:
+            await db.delete(user)
+        await db.execute(
+            update(ProfileErasure)
+            .where(ProfileErasure.user_id == uid)
+            .values(core_confirmed_at=erased_at, last_error=None)
+        )
+        await db.commit()
+    return 0 if user is None else 1
+
+
 async def reconcile_replica(session_factory=async_session, client_factory=None):
     """Purge this BFF's own copy using authenticated consumer-owned receipts.
 
     Re-scan receipts rather than trusting a checkpoint restored from an older
     backup. This includes already confirmed requests: an old user row must
     never survive merely because its previous receipt says 'done'.
+
+    A receipt in conflict neither applies nor is acknowledged, but the rest still
+    are (R-23); the pass fails at the end so the restore barrier stays closed.
     """
     cursor = None
-    total = 0
+    total = conflicts = 0
     async with (client_factory or default_client_factory)() as client:
         while True:
             response = await client.get(
@@ -185,41 +226,11 @@ async def reconcile_replica(session_factory=async_session, client_factory=None):
                 )
                 if erased_at.tzinfo is None:
                     raise ValueError("invalid_erasure_receipt")
-                async with session_factory() as db:
-                    from models.user import User
-                    from models.integration_inbox import IntegrationInbox
-                    from models.jobhunt_profile_map import JobhuntProfileMap
-                    from sqlalchemy import delete
-
-                    user = (
-                        await db.execute(
-                            select(User).where(User.id == uid).with_for_update()
-                        )
-                    ).scalar_one_or_none()
-                    bound = await db.scalar(
-                        select(JobhuntProfileMap.core_profile_id).where(
-                            JobhuntProfileMap.user_id == uid
-                        )
-                    )
-                    if bound is not None and bound != pid:
-                        raise ValueError("erasure_identity_conflict")
-                    await queue_erasure(db, uid, pid)
-                    await db.execute(
-                        delete(IntegrationInbox).where(
-                            IntegrationInbox.subject_profile_id == pid
-                        )
-                    )
-                    if user is not None:
-                        await db.delete(user)
-                        total += 1
-                    await db.execute(
-                        update(ProfileErasure)
-                        .where(
-                            ProfileErasure.user_id == uid,
-                        )
-                        .values(core_confirmed_at=erased_at, last_error=None)
-                    )
-                    await db.commit()
+                try:
+                    total += await _apply_receipt(session_factory, uid, pid, erased_at)
+                except ErasureIdentityConflict:
+                    conflicts += 1
+                    continue
                 clear_erased_caches(pid)
                 from config import settings
 
@@ -235,6 +246,9 @@ async def reconcile_replica(session_factory=async_session, client_factory=None):
             if not body["items"] or str(previous) != next_cursor:
                 raise ValueError("invalid_erasure_cursor")
             cursor = next_cursor
+    if conflicts:
+        logger.error("%d erasure receipts in identity conflict", conflicts)
+        raise ErasureIdentityConflict("erasure_identity_conflict")
     return total
 
 

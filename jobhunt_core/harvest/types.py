@@ -68,4 +68,7 @@ class ScopeRunResult:
     listings: int = 0
     pages: int = 0
     error: str | None = None
+    # Estatus HTTP del bloqueo del portal (`blocking_status`), si lo hubo: la
+    # tarea no lo reintenta (R-06).
+    blocked_with: int | None = None
     detail: dict = field(default_factory=dict)

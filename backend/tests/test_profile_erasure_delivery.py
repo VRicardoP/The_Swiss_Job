@@ -220,3 +220,46 @@ async def test_only_explicit_owned_receipt_confirms(
     await sync.drain_erasures(TestSessionLocal)
     async with TestSessionLocal() as db:
         assert (await db.get(ProfileErasure, uid)).core_confirmed_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_conflicting_receipt_does_not_block_the_next_ones(client):
+    """R-23: one conflict aborted the pass, and every later receipt with it."""
+    uids = []
+    for _ in range(2):
+        token, _, _ = await register_and_get_token(client)
+        me = await client.get(
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+        uids.append(uuid.UUID(me.json()["id"]))
+    conflicting, valid = sorted(uuid.uuid4() for _ in range(2))
+    async with TestSessionLocal() as db:
+        await set_profile_link(db, uids[0], uuid.uuid4())
+        await set_profile_link(db, uids[1], valid)
+
+    class Inventory(Core):
+        async def get(self, path, params):
+            return self
+
+        def json(self):
+            return {
+                "consumer": "swissjob-shadow",
+                "items": [
+                    {
+                        "profile_id": str(pid),
+                        "external_ref": str(uid),
+                        "erased_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    for uid, pid in zip(uids, (conflicting, valid))
+                ],
+                "next_cursor": None,
+            }
+
+    with pytest.raises(ValueError, match="erasure_identity_conflict"):
+        await sync.reconcile_replica(TestSessionLocal, Inventory)
+
+    from models.user import User
+
+    async with TestSessionLocal() as db:
+        assert await db.get(User, uids[0]) is not None
+        assert await db.get(User, uids[1]) is None

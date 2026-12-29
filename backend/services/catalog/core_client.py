@@ -247,7 +247,22 @@ def _cache_page(cache_key: tuple, resp: httpx.Response, body: dict) -> None:
         return
     if len(_etag_cache) >= _ETAG_CACHE_MAX:
         _etag_cache.clear()
-    _etag_cache[cache_key] = (etag, body, time.monotonic())
+    _etag_cache[cache_key] = (etag, _trimmed(body), time.monotonic())
+
+
+def _trimmed(body: dict) -> dict:
+    """La pagina con las descripciones al largo del snippet, que es lo unico
+    que la busqueda presenta de ellas (R-20: se guardaban enteras)."""
+    items = body.get("items")
+    if not isinstance(items, list):
+        return body
+    trimmed = []
+    for item in items:
+        description = item.get("description") if isinstance(item, dict) else None
+        if isinstance(description, str):
+            item = {**item, "description": description[:_SNIPPET_MAX_LEN]}
+        trimmed.append(item)
+    return {**body, "items": trimmed}
 
 
 async def _recent_page(client: httpx.AsyncClient, query: dict):
@@ -446,7 +461,9 @@ class CoreCatalog:
 
     async def _fetch_page(self, client: httpx.AsyncClient, query: dict) -> dict:
         cache_key = tuple(sorted(query.items()))
-        cached = _etag_cache.get(cache_key)
+        # R-20: con texto libre cada consulta es otra clave; no se cachea.
+        cacheable = "q" not in query
+        cached = _etag_cache.get(cache_key) if cacheable else None
         # Una página que excluye descartes no se sirve de la ventana de
         # frescura: la caché es de CADA proceso de gunicorn y un descarte no
         # puede vaciar la del otro, que volvería a enseñar la oferta durante
@@ -466,5 +483,6 @@ class CoreCatalog:
             _etag_cache[cache_key] = (cached[0], cached[1], time.monotonic())
             return cached[1]
         body = _parse_page_body(resp)
-        _cache_page(cache_key, resp, body)
+        if cacheable:
+            _cache_page(cache_key, resp, body)
         return body

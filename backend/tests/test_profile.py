@@ -154,3 +154,22 @@ class TestProfileDeleteAll:
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 401
+
+
+async def test_cv_parse_error_does_not_leak_the_exception(client, monkeypatch, caplog):
+    """R-23: el texto de la excepción del parser va al log, no al usuario."""
+    from services.cv_parser import CVParser
+
+    def broken(*_args):
+        raise RuntimeError("detalle interno del parser")
+
+    monkeypatch.setattr(CVParser, "extract_text", broken)
+    token, _, _ = await register_and_get_token(client)
+    resp = await client.post(
+        "/api/v1/profile/cv",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": ("cv.pdf", b"%PDF-1.4", "application/pdf")},
+    )
+    assert resp.status_code == 422
+    assert "interno" not in resp.text
+    assert "detalle interno del parser" in caplog.text

@@ -166,7 +166,7 @@ grep -E "^POSTGRES_|^DATABASE_URL" /share/Public/swissjob/.env.prod
 | Compose de Container Station (solo `postgres` y `redis`) | `/share/CACHEDEV1_DATA/.qpkg/container-station/data/application/swissjob/docker-compose.yml` |
 | Script init pgvector | `/share/external/DEV3301_1/apps-ssd/swissjob-deploy/docker/postgres/init-pgvector.sql` |
 | Datos | `/share/external/DEV3301_1/pgdata-swissjob`, `…/apps-ssd/redis-legacy`, `…/apps-ssd/redis-core` |
-| Supervisor | `/share/homes/Ricardo/swissjob-supervisor/` (disco interno, a propósito) |
+| Supervisor | `/share/homes/Ricardo/swissjob-supervisor/` (disco interno, a propósito); el destinatario de sus avisos, en la primera línea de `supervisor_email`, ahí mismo |
 
 ---
 
@@ -417,7 +417,7 @@ SMTP_PORT=587
 SMTP_USER=
 SMTP_PASSWORD=
 SMTP_FROM=
-TEACHER_ALERT_EMAIL=amoore3199@gmail.com
+TEACHER_ALERT_EMAIL=
 
 # === Providers opcionales (vacíos = desactivados) ===
 JSEARCH_RAPIDAPI_KEY=

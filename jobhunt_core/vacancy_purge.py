@@ -51,11 +51,8 @@ from jobhunt_core.admission_filters import school_sql, user_state_sql
 
 logger = logging.getLogger(__name__)
 
-# Lote por transacción. Tres de las tablas que se limpian no tienen índice por
-# `vacancy_id` (incarnaciones 128 MB, candidatos de dedup 61 MB, observaciones
-# de búsquedas): cada lote las recorre, así que conviene pocos lotes grandes.
-# yagni: con el tope de 20.000 por pasada son 10 recorridos por noche; si una
-# medición los muestra caros, la vía es un índice por `vacancy_id` en ellas.
+# Lote por transacción. Las claves foráneas que comprueba cada borrado tienen
+# índice desde core0065-core0067.
 PURGE_BATCH = 2000
 FILTER_GRACE_HOURS = 24
 

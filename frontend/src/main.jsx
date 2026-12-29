@@ -22,7 +22,7 @@ const queryClient = new QueryClient({
 // acababa de salir. `useLogout` sí la vaciaba y su comentario promete que «nada
 // de la sesión que acaba sobrevive a su cierre»: esto hace que valga para los
 // DOS caminos. Se registra aquí porque main.jsx es el único sitio que ya conoce
-// react-query — api.js no debe depender de él.
+// react-query — el store de sesión no debe depender de él.
 registrarVaciadoDeSesion(() => queryClient.clear())
 
 createRoot(document.getElementById('root')).render(

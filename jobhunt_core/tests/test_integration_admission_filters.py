@@ -8,6 +8,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
+from jobhunt_core import admission_filters
 from jobhunt_core.config import settings
 from jobhunt_core.harvest.admission import filter_listings
 from jobhunt_core.harvest.providers import native_isp_workday
@@ -42,6 +43,9 @@ def enabled(monkeypatch, db):  # noqa: F811  (la fixture, no una redefinición)
     """Ajuste encendido, encolado capturado y la lista GLOBAL vaciada al salir."""
     factory, _ = db
     monkeypatch.setattr(settings, "CORE_ADMISSION_FILTERS_ENABLED", True)
+    # Con cinco vacantes en la base, retirar una ya es el 20 %. El tope tiene
+    # su propio test.
+    monkeypatch.setattr(admission_filters, "MAX_ARCHIVE_SHARE", 1.0)
     queued = []
     monkeypatch.setattr(
         task.apply_filters_task, "apply_async", lambda *a, **k: queued.append(1)
@@ -54,13 +58,13 @@ def apply(factory):
     return asyncio.run(task._apply_impl(session_factory=factory))
 
 
-def put(factory, token, patterns):
+def put(factory, token, patterns, **extra):
     return api._api(
         factory,
         "/v1/admission-filters",
         token=token,
         method="PUT",
-        json_body={"patterns": patterns},
+        json_body={"patterns": patterns, **extra},
     )
 
 
@@ -285,3 +289,151 @@ def test_school_sources_are_never_filtered(db, enabled):  # noqa: F811
     # no pasa porque la fuente carezca de extractor de identidad.
     assert asyncio.run(run("arbeitnow")).listings == ()
     assert asyncio.run(run(native_isp_workday.SOURCE_NAME)) is result
+
+
+def test_download_and_archive_agree_on_a_monitored_school_vacancy(db, enabled):  # noqa: F811
+    """R-04: la vacante de un colegio vigilado que llega por una fuente GENERAL
+    sobrevive igual a los dos caminos. Si la descarga la descarta, deja de
+    refrescarse y la acaba cerrando el barrido por ausencia."""
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    titles = (f"{tok} school", f"{tok} plain")
+    pid, vacs, _ = api._seed_matches(factory, created, titles=titles)
+    school_link = link_to_school(factory, pid, vacs[titles[0]])
+    sql(
+        factory,
+        "INSERT INTO admission_filters (kind, pattern) VALUES ('title_contains', :p)",
+        p=tok,
+    )
+    stored = {
+        r["title"]: r
+        for r in sql(
+            factory,
+            "SELECT o.content->>'title' AS title, s.name AS source, sl.external_id "
+            "FROM vacancies v JOIN offer_revisions o ON o.id = v.current_offer_revision_id "
+            "JOIN source_listing_incarnations i ON i.id = v.primary_incarnation_id "
+            "JOIN source_listings sl ON sl.id = i.source_listing_id "
+            "JOIN sources s ON s.id = sl.source_id WHERE v.id = ANY(:v)",
+            v=list(vacs.values()),
+        )
+    }
+    assert not stored[titles[0]]["source"].startswith("swiss_schools_")
+    rows = tuple(_listing(stored[t]["external_id"], t) for t in titles)
+
+    async def download():
+        async with factory() as session:
+            return await filter_listings(
+                session, stored[titles[0]]["source"], FetchResult(rows, {})
+            )
+
+    kept_on_download = {r.external_id for r in asyncio.run(download()).listings}
+    apply(factory)
+    kept_on_archive = {
+        stored[t]["external_id"]
+        for t in titles
+        if vacancy(factory, vacs[t])["archived_at"] is None
+    }
+    school_link()
+    assert kept_on_archive == {stored[titles[0]]["external_id"]}
+    assert kept_on_download == kept_on_archive
+
+
+def test_repeating_the_same_put_queues_the_task_again(db, enabled):  # noqa: F811
+    """R-10: si el encolado se perdió, repetir el PUT debe volver a aplicarlo."""
+    factory, created = db
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    pattern = "adm" + uuid.uuid4().hex[:8]
+    assert put(factory, token, [pattern]).json()["added"] == 1
+    again = put(factory, token, [pattern])
+    assert again.json()["added"] == again.json()["removed"] == 0
+    assert enabled == [1, 1]
+
+
+def test_restored_vacancy_survives_the_absence_sweep(db, enabled):  # noqa: F811
+    """R-11: lo restaurado no lo cierra D7 por el tiempo que estuvo filtrado
+    (archivado sin motivo, la purga lo borraría)."""
+    from jobhunt_core.archive import close_disappeared
+
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    title = f"{tok} role"
+    _pid, vacs, _ = api._seed_matches(factory, created, titles=(title,))
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    put(factory, token, [tok])
+    apply(factory)
+    # Mientras estuvo filtrada, su fuente completó tres barridos exhaustivos.
+    sql(
+        factory,
+        "UPDATE source_listing_incarnations SET last_seen_at = now() - interval '2 days' "
+        "WHERE vacancy_id = :v",
+        v=vacs[title],
+    )
+    sql(
+        factory,
+        "INSERT INTO source_scope_state (scope_id, exhaustive_sweep_at) "
+        "SELECT hs.id, ARRAY[now(), now(), now()] FROM harvest_scopes hs "
+        "WHERE hs.source_id IN (SELECT sl.source_id FROM source_listings sl "
+        " JOIN source_listing_incarnations i ON i.source_listing_id = sl.id "
+        " WHERE i.vacancy_id = :v) ON CONFLICT (scope_id) DO UPDATE "
+        "SET exhaustive_sweep_at = EXCLUDED.exhaustive_sweep_at",
+        v=vacs[title],
+    )
+    put(factory, token, [])
+    apply(factory)
+
+    async def sweep():
+        async with factory() as session:
+            return await close_disappeared(session)
+
+    assert asyncio.run(sweep())["cerradas_desaparecidas"] == 0
+    assert vacancy(factory, vacs[title])["archived_at"] is None
+    assert vacancy(factory, vacs[title])["active"] == 1
+
+
+def test_put_rejects_new_patterns_that_archive_too_much(db, enabled, monkeypatch):  # noqa: F811
+    """El tope cuenta sólo lo que AÑADEN los patrones nuevos: una lista que ya
+    está por encima se puede seguir recortando."""
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    api._seed_matches(
+        factory, created, titles=(f"{tok} aaaa", f"{tok} bbbb", "one", "two")
+    )
+    _, _, token = api._issue(factory, created, "tenant-adm", WRITE)
+    active = sql(
+        factory,
+        "SELECT count(*) AS n FROM vacancies "
+        "WHERE archived_at IS NULL AND merged_into IS NULL",
+    )[0]["n"]
+    # Cabe una de las dos, no las dos.
+    monkeypatch.setattr(admission_filters, "MAX_ARCHIVE_SHARE", 1.5 / active)
+
+    refused = put(factory, token, [f"{tok} aaaa", f"{tok} bbbb"])
+    assert refused.status_code == 422
+    body = refused.json()
+    assert body["code"] == "filter_too_broad"
+    assert body["details"] == {"would_archive": 2, "active": active}
+    assert enabled == [] and sql(factory, "SELECT 1 FROM admission_filters") == []
+
+    assert put(factory, token, [f"{tok} aaaa"]).status_code == 200
+    # El primero ya está declarado: sólo suma el nuevo.
+    assert put(factory, token, [f"{tok} aaaa", f"{tok} bbbb"]).status_code == 200
+    monkeypatch.setattr(admission_filters, "MAX_ARCHIVE_SHARE", 0.0)
+    assert put(factory, token, [f"{tok} bbbb"]).json()["removed"] == 1
+
+
+def test_put_records_the_declaring_profile_when_sent(db, enabled):  # noqa: F811
+    factory, created = db
+    tok = "adm" + uuid.uuid4().hex[:8]
+    own, vacs, _ = api._seed_matches(factory, created, titles=("one",))
+    _, _, token = api._issue(factory, created, "tenant-match", WRITE)
+    _, _, stranger = api._issue(factory, created, "tenant-other", WRITE)
+
+    assert put(factory, stranger, [tok], profile_id=str(own)).status_code == 404
+    assert put(factory, token, [f"{tok} anon"]).status_code == 200
+    both = put(factory, token, [f"{tok} anon", f"{tok} mine"], profile_id=str(own))
+    assert both.status_code == 200
+    rows = sql(factory, "SELECT pattern, declared_by FROM admission_filters")
+    assert {r["pattern"]: r["declared_by"] for r in rows} == {
+        f"{tok} anon": None,
+        f"{tok} mine": own,
+    }

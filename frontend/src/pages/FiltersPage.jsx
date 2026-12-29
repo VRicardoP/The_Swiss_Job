@@ -253,18 +253,23 @@ function AddFilterForm({ onAdd }) {
 export default function FiltersPage() {
   const [tab, setTab] = useState("suggestions");
 
-  const { mutate: analyze, isPending: analyzing } = useAnalyzeSuggestions();
+  const analysis = useAnalyzeSuggestions();
+  const { mutate: analyze, isPending: analyzing } = analysis;
   // A-31: las queries se exponen ENTERAS. Sin `isError`, un fallo de carga se
   // pintaba con el mensaje del vacío, y en el panel de filtros eso era peor que
   // cosmético: «No active filters» ante un fallo llevaba al usuario a recrear
   // filtros que YA existían.
   const suggestionsQuery = useSuggestions("pending");
   const { data: suggestionsData } = suggestionsQuery;
-  const { mutate: review, isPending: reviewing } = useReviewSuggestion();
+  const reviewal = useReviewSuggestion();
+  const { mutate: review, isPending: reviewing } = reviewal;
   const filtersQuery = useFilters();
   const { data: filtersData } = filtersQuery;
-  const { mutate: deleteFilter } = useDeleteFilter();
-  const { mutate: createFilter } = useCreateFilter();
+  const deletion = useDeleteFilter();
+  const { mutate: deleteFilter } = deletion;
+  const creation = useCreateFilter();
+  const { mutate: createFilter } = creation;
+  const failed = [analysis, reviewal, deletion, creation].find((m) => m.isError);
 
   const suggestions = suggestionsData?.data ?? [];
   const filters = filtersData?.data ?? [];
@@ -314,6 +319,12 @@ export default function FiltersPage() {
             <p>Version conflict detected. An administrator must reconcile the restored state.</p>
           )}
         </div>
+      )}
+
+      {failed && (
+        <p role="alert" className="mt-4 text-sm text-error">
+          Could not apply the change: {failed.error.message}
+        </p>
       )}
 
       {/* Tabs segmented */}

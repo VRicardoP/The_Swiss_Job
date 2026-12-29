@@ -69,23 +69,25 @@ async def escuchar() -> None:
 
     while True:
         try:
-            pubsub = _conexion().pubsub()
-            await pubsub.subscribe(CANAL)
-            logger.info("cache_bus: escuchando %s", CANAL)
-            async for mensaje in pubsub.listen():
-                if mensaje.get("type") != "message":
-                    continue
-                dato = mensaje["data"]
-                pid = dato.decode() if isinstance(dato, bytes) else str(dato)
-                objetivo = None if pid == _TODOS else pid
-                clear_feed_cache(objetivo)
-                # Import local: `schools.presentation` importa de `matching`, y
-                # al revés en tiempo de módulo sería un ciclo.
-                from services.schools.presentation import (
-                    clear_school_presentation_cache,
-                )
+            # `async with` devuelve la conexión también cuando la escucha cae: sin
+            # él, cada corte de Redis dejaba una abierta (R-23).
+            async with _conexion().pubsub() as pubsub:
+                await pubsub.subscribe(CANAL)
+                logger.info("cache_bus: escuchando %s", CANAL)
+                async for mensaje in pubsub.listen():
+                    if mensaje.get("type") != "message":
+                        continue
+                    dato = mensaje["data"]
+                    pid = dato.decode() if isinstance(dato, bytes) else str(dato)
+                    objetivo = None if pid == _TODOS else pid
+                    clear_feed_cache(objetivo)
+                    # Import local: `schools.presentation` importa de `matching`, y
+                    # al revés en tiempo de módulo sería un ciclo.
+                    from services.schools.presentation import (
+                        clear_school_presentation_cache,
+                    )
 
-                clear_school_presentation_cache(objetivo)
+                    clear_school_presentation_cache(objetivo)
         except asyncio.CancelledError:
             raise
         except Exception:

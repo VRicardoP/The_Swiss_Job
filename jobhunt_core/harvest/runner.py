@@ -45,6 +45,7 @@ from jobhunt_core.harvest.provider import (
     BaseProvider,
     ListingSink,
     ProviderConfigError,
+    URL_CONFLICTS_KEY,
     blocking_status,
 )
 from jobhunt_core.harvest.types import ScopeRunResult
@@ -151,16 +152,20 @@ async def run_scope(
             # fuente (sin backoff) — sube a la tarea, que falla sin retry.
             raise
         except Exception as exc:
+            blocked_with = blocking_status(exc)
             await _record_failure_safe(
                 session,
                 scope_id,
                 claim_token,
                 state_snapshot=state_snapshot,
-                blocked_with=blocking_status(exc),
+                blocked_with=blocked_with,
             )
             logger.warning("scope %s: fetch falló: %s", scope_id, exc)
             return ScopeRunResult(
-                scope_id=scope_id, status="error", error=str(exc)[:200]
+                scope_id=scope_id,
+                status="error",
+                error=str(exc)[:200],
+                blocked_with=blocked_with,
             )
 
         try:
@@ -216,12 +221,17 @@ async def run_scope(
             )
             if settings.CORE_ADMISSION_FILTERS_ENABLED:
                 result = await filter_listings(session, provider.name, result)
-            await sink.handle(session, scope_id, result.listings)
+            url_conflicts = await sink.handle(session, scope_id, result.listings)
             if provider.name.startswith("swiss_schools_"):
                 from jobhunt_core.school_ingest import project_native_listings
 
                 await project_native_listings(session, provider.name, result.listings)
             new_cursor = {**result.next_cursor, FINGERPRINT_KEY: fingerprint}
+            if url_conflicts:
+                new_cursor[URL_CONFLICTS_KEY] = {
+                    "skipped": url_conflicts,
+                    "batch": len(result.listings),
+                }
             # Un barrido INCOMPLETO se persiste (sus listings son válidos) pero
             # NO cuenta como cosecha completa: last_complete_at intacto y los
             # fallos no se resetean (rev. 4ª #1).
@@ -290,6 +300,7 @@ async def run_scope(
             listings=len(result.listings),
             pages=result.pages_fetched,
             error=result.error[:200] if result.error else None,
+            blocked_with=result.blocked_with,
             detail=result.next_cursor.get(ADMISSION_CURSOR_KEY, {}),
         )
 
@@ -379,7 +390,7 @@ def _provider_cursor(
     cursor = {
         k: v
         for k, v in stored.items()
-        if k not in {FINGERPRINT_KEY, ADMISSION_CURSOR_KEY}
+        if k not in {FINGERPRINT_KEY, ADMISSION_CURSOR_KEY, URL_CONFLICTS_KEY}
     }
     return cursor or None
 

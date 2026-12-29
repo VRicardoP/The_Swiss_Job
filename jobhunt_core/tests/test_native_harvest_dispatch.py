@@ -160,7 +160,16 @@ def test_failure_backoff_waits_12_24_then_48_hours():
         48,
     ]
     assert harvest.backoff_elapsed(2, 12 * 3600)
-    assert not harvest.backoff_elapsed(2, 12 * 3600 - 1)
     assert harvest.backoff_elapsed(4, 48 * 3600)
-    assert not harvest.backoff_elapsed(4, 48 * 3600 - 1)
     assert harvest.backoff_elapsed(4, None)
+
+
+def test_backoff_ends_in_its_own_window_not_the_next_one():
+    """R-07: el intento empieza algo DESPUÉS de su despacho, así que en el
+    despacho de N horas más tarde han pasado N horas menos ese retraso."""
+    late_start = 10 * 60
+    assert harvest.backoff_elapsed(2, 12 * 3600 - late_start)
+    assert harvest.backoff_elapsed(4, 48 * 3600 - late_start)
+    # La tolerancia no adelanta una ventana entera (la más corta es de 6 h).
+    assert not harvest.backoff_elapsed(2, 6 * 3600)
+    assert not harvest.backoff_elapsed(2, 12 * 3600 - 16 * 60)

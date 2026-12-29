@@ -20,6 +20,10 @@ from jobhunt_core.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Antelación del aviso de vencimiento (R-03): tres semanas para decidir y
+# desplegar una rotación antes de que el consumidor empiece a recibir 401.
+EXPIRY_ALERT_DAYS = 21
+
 
 def _hash_secret(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
@@ -167,10 +171,52 @@ async def authenticate(session, token: str):
     return row.consumer_id, scopes
 
 
+async def _expiry_alerts(session) -> list[dict]:
+    """Consumers cuya credencial viva MÁS DURADERA caduca pronto (R-03).
+
+    La más duradera y no cualquiera: durante un solape la vieja caduca a
+    propósito. Una sin fecha no caduca nunca, así que con ella no hay aviso.
+    """
+    filas = (
+        await session.execute(
+            sa.text(
+                "SELECT c.name AS consumer, max(cc.expires_at) AS caduca, "
+                "  EXTRACT(EPOCH FROM max(cc.expires_at) - clock_timestamp()) "
+                "    / 86400 AS dias "
+                "FROM consumer_credentials cc "
+                "JOIN consumers c ON c.id = cc.consumer_id "
+                "WHERE cc.revoked_at IS NULL AND c.active "
+                "  AND (cc.expires_at IS NULL OR cc.expires_at > clock_timestamp()) "
+                "GROUP BY c.id, c.name "
+                "HAVING NOT bool_or(cc.expires_at IS NULL) "
+                "  AND max(cc.expires_at) "
+                "      < clock_timestamp() + make_interval(days => :margen) "
+                "ORDER BY c.name"
+            ),
+            {"margen": EXPIRY_ALERT_DAYS},
+        )
+    ).all()
+    return [
+        {
+            "code": "credencial_por_caducar",
+            "consumer": fila.consumer,
+            "expires_at": fila.caduca.isoformat(),
+            "msg": (
+                f"consumer {fila.consumer}: su última credencial viva caduca en "
+                f"{fila.dias:.0f} d ({fila.caduca:%Y-%m-%d}) — después, todo el "
+                "/v1 le responderá 401; emitir otra con "
+                "`python -m jobhunt_core.rotate_credential`"
+            ),
+        }
+        for fila in filas
+    ]
+
+
 async def active_credential_alerts(
     session, overlap_days: int | None = None
 ) -> list[dict]:
-    """Consumers con MÁS de una credencial viva (T9).
+    """Consumers con MÁS de una credencial viva (T9) o a punto de quedarse sin
+    ninguna (R-03, `_expiry_alerts`).
 
     Rotar con solape es correcto: se emite la nueva, se despliega, y sólo
     entonces se revoca la vieja. Lo que no es correcto es quedarse ahí. Una
@@ -221,4 +267,4 @@ async def active_credential_alerts(
                 ),
             }
         )
-    return alertas
+    return alertas + await _expiry_alerts(session)

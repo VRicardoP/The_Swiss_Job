@@ -35,6 +35,11 @@ FUSIONA los que cumplen una regla determinista, siguiendo ADR-04:
   advisory lock serializa a los fusionadores entre sí.
 - **Cadenas planas**: si un perdedor ya era ganador de otros, éstos se
   re-apuntan al nuevo ganador; `merged_into` siempre está a un salto.
+- **Relevo** (`relieve_dead_winners`, R-02): si el portal retira el anuncio del
+  ganador y un perdedor sigue publicado, los papeles se INTERCAMBIAN: el
+  perdedor vivo pasa a ganador —con su enlace y su texto al día— y el muerto
+  queda fusionado en él, así que los ids que guardan los clientes siguen
+  resolviendo. Lo ejecuta el barrido de archivado.
 
 Invalidación: el trigger de sentencia `trg_corpus_generation_vacancies` sube
 `corpus_generation` en cada UPDATE de `merged_into`, y la versión del feed
@@ -54,6 +59,8 @@ logger = logging.getLogger(__name__)
 
 MERGE_RULE = "rule:merge-exact-v1"
 MERGE_ACTOR = "jobhunt.maintenance.dedup_merge"
+RELIEF_RULE = "rule:winner-ended-v1"
+RELIEF_ACTOR = "jobhunt.maintenance.archive_sweep"
 # Pares PENDIENTES que examina cada lote, cumplan o no la regla. Acotar lo
 # examinado —y no lo fusionado— es lo que hace lineal la pasada: con un LIMIT
 # sobre lo elegible el planificador recorría TODOS los pendientes en cada lote
@@ -156,21 +163,21 @@ def exact_rule_holds(a: VacancyProfile, b: VacancyProfile) -> bool:
     return True
 
 
+def _winner_key(v: VacancyProfile):
+    return (
+        not v.native_live,
+        not v.live,
+        -len(v.content.get("description") or ""),
+        v.created_at,
+        str(v.id),
+    )
+
+
 def choose_winner(
     a: VacancyProfile, b: VacancyProfile
 ) -> tuple[VacancyProfile, VacancyProfile]:
     """(ganador, perdedor). Determinista y simétrico: no depende del orden."""
-
-    def key(v: VacancyProfile):
-        return (
-            not v.native_live,
-            not v.live,
-            -len(v.content.get("description") or ""),
-            v.created_at,
-            str(v.id),
-        )
-
-    winner, loser = sorted((a, b), key=key)
+    winner, loser = sorted((a, b), key=_winner_key)
     return winner, loser
 
 
@@ -362,7 +369,7 @@ class _MergePlan:
     """Escrituras acumuladas del lote; se persisten al final en bloque."""
 
     redirect: dict  # perdedor de ESTE lote → ganador
-    pointer: dict  # vacante → nuevo `merged_into`
+    pointer: dict  # vacante → nuevo `merged_into` (None: deja de estar fusionada)
     confirmed: list
     merge_rows: list
     transfer_rows: list
@@ -383,6 +390,22 @@ async def _load_window(session, after_id, batch_size) -> list:
             )
         ).scalars()
     )
+
+
+async def _load_profiles(session, ids) -> dict[uuid.UUID, VacancyProfile]:
+    return {
+        r.id: VacancyProfile(
+            id=r.id,
+            created_at=r.created_at,
+            text_hash=r.text_hash,
+            content=r.content or {},
+            live=r.live,
+            native_live=r.native_live,
+        )
+        for r in (
+            await session.execute(sa.text(_PROFILE_SQL), {"ids": list(ids)})
+        ).all()
+    }
 
 
 async def _lock_batch(session, pre) -> _LockedBatch:
@@ -411,19 +434,7 @@ async def _lock_batch(session, pre) -> _LockedBatch:
             {"ids": [str(r.id) for r in pre]},
         )
     ).all()
-    profiles = {
-        r.id: VacancyProfile(
-            id=r.id,
-            created_at=r.created_at,
-            text_hash=r.text_hash,
-            content=r.content or {},
-            live=r.live,
-            native_live=r.native_live,
-        )
-        for r in (
-            await session.execute(sa.text(_PROFILE_SQL), {"ids": list(roots)})
-        ).all()
-    }
+    profiles = await _load_profiles(session, roots)
     return _LockedBatch(rows=rows, members=members, profiles=profiles)
 
 
@@ -508,7 +519,7 @@ async def _persist_plan(session, plan: _MergePlan) -> None:
             ),
             {
                 "ids": [str(k) for k in plan.pointer],
-                "ws": [str(w) for w in plan.pointer.values()],
+                "ws": [None if w is None else str(w) for w in plan.pointer.values()],
             },
         )
     if plan.merge_rows:
@@ -540,6 +551,13 @@ async def _persist_plan(session, plan: _MergePlan) -> None:
         )
 
 
+async def _take_merge_lock(session) -> None:
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": _MERGE_LOCK_KEY},
+    )
+
+
 async def merge_batch(
     session: AsyncSession,
     *,
@@ -552,10 +570,7 @@ async def merge_batch(
     El llamante hace commit. Devuelve el cursor para el lote siguiente
     (`next_after`) y `complete=True` cuando no quedan pares tras el cursor.
     """
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-        {"k": _MERGE_LOCK_KEY},
-    )
+    await _take_merge_lock(session)
     if rejected is None:
         rejected = await load_rejected(session)
     window = await _load_window(session, after_id, batch_size)
@@ -588,3 +603,128 @@ async def merge_batch(
     await _persist_plan(session, plan)
     stats["transfers"] = len(plan.transfer_rows)
     return {**stats, **done}
+
+
+def live_loser_sql(winner: str) -> str:
+    """¿Hay una perdedora de `winner` aún publicada y servible? SQL interno.
+
+    Sin revisión canónica no sirve: ningún lector enseña una vacante sin ella.
+    """
+    return (
+        "EXISTS (SELECT 1 FROM vacancies l "
+        "JOIN source_listing_incarnations li "
+        "  ON li.vacancy_id = l.id AND li.ended_at IS NULL "
+        f"WHERE l.merged_into = {winner} AND l.archived_at IS NULL "
+        "  AND l.current_offer_revision_id IS NOT NULL)"
+    )
+
+
+_DEAD_WINNERS_SQL = f"""
+SELECT v.id FROM vacancies v
+WHERE v.archived_at IS NULL AND v.merged_into IS NULL
+  AND {live_loser_sql("v.id")}
+  AND NOT EXISTS (SELECT 1 FROM source_listing_incarnations i
+                  WHERE i.vacancy_id = v.id AND i.ended_at IS NULL)
+  AND (CAST(:after AS uuid) IS NULL OR v.id > CAST(:after AS uuid))
+ORDER BY v.id LIMIT :n FOR UPDATE OF v SKIP LOCKED
+"""
+
+
+async def _lock_losers(session, winners: list) -> dict[uuid.UUID, set]:
+    """Perdedoras de cada ganadora, ya bloqueadas. SKIP LOCKED: el llamante
+    tiene bloqueadas las ganadoras y esperar aquí rompería el orden global del
+    sink. Un grupo que no se bloquea ENTERO se deja para la noche siguiente:
+    re-apuntarlo a medias dejaría cadenas de dos saltos."""
+    members: dict[uuid.UUID, set] = {w: set() for w in winners}
+    for r in (
+        await session.execute(
+            sa.text(
+                "SELECT id, merged_into FROM vacancies WHERE merged_into = ANY(:w)"
+            ),
+            {"w": winners},
+        )
+    ).all():
+        members[r.merged_into].add(r.id)
+    locked = set(
+        (
+            await session.execute(
+                sa.text(
+                    "SELECT id FROM vacancies WHERE merged_into = ANY(:w) "
+                    "ORDER BY id FOR UPDATE SKIP LOCKED"
+                ),
+                {"w": winners},
+            )
+        ).scalars()
+    )
+    return {w: group for w, group in members.items() if group and group <= locked}
+
+
+async def _relieve(session, old, group: set, new: VacancyProfile, plan: _MergePlan):
+    """Intercambia los papeles de `old` (ganadora muerta) y `new`."""
+    log_id = uuid.uuid4()
+    plan.pointer[new.id] = None
+    transfers = [
+        {
+            "entity": "vacancies.merged_into",
+            "row_key": str(new.id),
+            "profile_id": None,
+            "before": {"merged_into": str(old)},
+            "after": {"merged_into": None},
+        }
+    ]
+    transfers += _pointer_transfers(plan, (group - {new.id}) | {old}, new.id, old)
+    transfers += await _transfer_pvs(session, new.id, old)
+    transfers += await _transfer_applications(session, new.id, old)
+    plan.merge_rows.append(
+        {
+            "id": log_id,
+            "w": new.id,
+            "l": old,
+            "ev": json.dumps({"rule": RELIEF_RULE}),
+            "conf": None,
+            "actor": RELIEF_ACTOR,
+        }
+    )
+    plan.transfer_rows += [_transfer_row(log_id, t) for t in transfers]
+
+
+async def relieve_dead_winners(
+    session: AsyncSession, batch_size: int = MERGE_BATCH_SIZE
+) -> int:
+    """R-02: da el relevo a las ganadoras sin anuncio cuya perdedora sigue viva.
+
+    Conservar la ganadora no bastaba: seguía en el catálogo con el enlace
+    muerto y fuera de las búsquedas guardadas, que exigen el primary activo.
+    Confirma tras cada lote. El advisory lock va ANTES que los de fila, como en
+    `merge_batch`: al revés, las dos pasadas podrían esperarse mutuamente.
+    """
+    relieved, after = 0, None
+    while True:
+        await _take_merge_lock(session)
+        winners = list(
+            (
+                await session.execute(
+                    sa.text(_DEAD_WINNERS_SQL), {"after": after, "n": batch_size}
+                )
+            ).scalars()
+        )
+        groups = await _lock_losers(session, winners) if winners else {}
+        profiles = await _load_profiles(session, set().union(*groups.values()))
+        plan = _MergePlan(
+            redirect={}, pointer={}, confirmed=[], merge_rows=[], transfer_rows=[]
+        )
+        for old, group in groups.items():
+            # `text_hash` es NULL sin revisión canónica: ésa no puede relevar.
+            alive = [
+                p
+                for p in (profiles[v] for v in group)
+                if p.live and p.text_hash is not None
+            ]
+            if alive:
+                await _relieve(session, old, group, min(alive, key=_winner_key), plan)
+        await _persist_plan(session, plan)
+        await session.commit()
+        relieved += len(plan.merge_rows)
+        if len(winners) < batch_size:
+            return relieved
+        after = winners[-1]

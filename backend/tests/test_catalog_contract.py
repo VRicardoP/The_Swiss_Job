@@ -438,17 +438,39 @@ async def test_excluir_descartes_viaja_y_no_se_sirve_de_la_cache_fresca():
     catalog = make_core_catalog(transport=httpx.MockTransport(handler))
     profile = uuid.uuid4()
     for _ in range(2):
-        await catalog.search(
-            CatalogSearchParams(q="dev", exclude_dismissed_for=profile)
-        )
+        await catalog.search(CatalogSearchParams(exclude_dismissed_for=profile))
     assert len(calls) == 2
     assert calls[0][0]["exclude_dismissed_for"] == str(profile)
     assert calls[1][1] == '"v1"'  # revalida con el ETag, no pide el cuerpo a ciegas
 
     calls.clear()
     for _ in range(2):
-        await catalog.search(CatalogSearchParams(q="dev"))
+        await catalog.search(CatalogSearchParams())
     assert len(calls) == 1 and "exclude_dismissed_for" not in calls[0][0]
+
+
+async def test_la_cache_no_crece_con_el_texto_buscado_ni_guarda_descripciones():
+    """R-20: cada texto era una clave nueva con las descripciones enteras."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        dto = {**_vacancy_dto("python_zurich"), "description": "x" * 5000}
+        return httpx.Response(
+            200,
+            json={"items": [dto], "next_cursor": None, "total": 1},
+            headers={"etag": '"v1"'},
+        )
+
+    catalog = make_core_catalog(transport=httpx.MockTransport(handler))
+    catalog_core.clear_catalog_feed_cache()
+    for i in range(5):
+        await catalog.search(CatalogSearchParams(q=f"texto {i}"))
+    assert catalog_core._etag_cache == {}
+
+    first = await catalog.search(CatalogSearchParams())
+    again = await catalog.search(CatalogSearchParams())
+    ((_, body, _),) = catalog_core._etag_cache.values()
+    assert len(body["items"][0]["description"]) == 500
+    assert first.data == again.data
 
 
 async def test_una_busqueda_sin_ubicacion_no_envia_city():

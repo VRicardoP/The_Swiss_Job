@@ -11,6 +11,7 @@ import App from "./App";
 vi.mock("./hooks/useAuth", () => ({
   useAuthHydration: () => {},
   useLogout: () => ({ mutate: () => {} }),
+  useRegistration: () => ({ enabled: false, isLoading: false }),
 }));
 vi.mock("./stores/authStore", () => ({
   default: (selector) => selector({ token: null, hydrated: true, user: null }),

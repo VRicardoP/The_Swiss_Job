@@ -29,6 +29,9 @@ celery_app.conf.update(
     task_default_queue="default",
     # Task safety (TD-19)
     task_acks_late=True,
+    # Nadie lee resultados (ni AsyncResult ni .get): guardarlos sólo dejaba en
+    # Redis una clave de 24 h por ejecución (R-24).
+    task_ignore_result=True,
     worker_prefetch_multiplier=1,
     task_soft_time_limit=300,
     task_time_limit=360,
